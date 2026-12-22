@@ -99,7 +99,7 @@ cd catalog-ingest-lambda && sam deploy --guided         # Lambda + S3 trigger
 ## Tests
 
 ```
-charts-api             6 tests  ranking + tie-breaks, cache hit behaviour, input validation (400s), date math
+charts-api             7 tests  ranking + tie-breaks, cache hit behaviour, input validation (400s), date math, config file loads
 catalog-api            5 tests  MockMvc: 200/404 ProblemDetail, validation rejects bad ISRC, bounded limits
 catalog-ingest-lambda  7 tests  ISRC normalization, last-wins dedupe, quarantine reasons, output keys per
                                 label and on redelivery
