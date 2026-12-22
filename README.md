@@ -2,7 +2,7 @@
 
 Java microservices that **serve** music data at low latency. A charts API exposes the real-time
 and daily charts produced by the
-[music-streaming-pipeline](../music-streaming-pipeline). A catalog API manages track and artist
+[Streaming-Pipeline](https://github.com/Xuyji/Streaming-Pipeline). A catalog API manages track and artist
 metadata. A serverless function ingests label catalog deliveries from S3.
 
 **Stack:** Java 17 · Dropwizard · Spring Boot · AWS Lambda (SAM, SnapStart) · Amazon S3 ·
@@ -21,6 +21,9 @@ flowchart LR
     CA --> CC[(Cassandra<br/>music_catalog)]
     P[music-streaming-pipeline<br/>Spark / Flink] --> CS
 ```
+
+> **Status:** a portfolio project. Unit tests run in CI, and CI also starts the two APIs with Cassandra and
+> calls them. The Lambda is tested against an in-memory bucket only. Nothing is deployed to AWS or Kubernetes.
 
 ## Services
 
@@ -64,10 +67,10 @@ Triggered when a file lands under `s3://<bucket>/incoming/`. It:
 * writes clean records to `curated/` and rejected lines (with line number and reason) to
   `quarantine/`
 
-Output keys are derived from the input key, so S3's at-least-once event delivery can't create
-duplicates. It's deployed with the SAM template in
-[`catalog-ingest-lambda/template.yaml`](catalog-ingest-lambda/template.yaml), with SnapStart
-turned on to cut Java cold starts.
+Output keys keep the full path under `incoming/`, so a file delivered twice overwrites its own output
+and two labels can use the same file name. The SAM template in
+[`catalog-ingest-lambda/template.yaml`](catalog-ingest-lambda/template.yaml) describes the deployment,
+with SnapStart turned on to cut Java cold starts.
 
 ## Run locally
 
@@ -85,6 +88,9 @@ curl localhost:8090/v1/artists/a00001/tracks
 
 ## Deploy
 
+Neither path has been run yet. Replace `YOUR_GITHUB_USER` in the Kubernetes manifests with your registry
+before use.
+
 ```bash
 kubectl apply -k k8s/                                   # APIs: Deployment + Service + HPA
 cd catalog-ingest-lambda && sam deploy --guided         # Lambda + S3 trigger
@@ -93,7 +99,8 @@ cd catalog-ingest-lambda && sam deploy --guided         # Lambda + S3 trigger
 ## Tests
 
 ```
-charts-api             6 tests  ranking + tie-breaks, cache hit behaviour, input validation (400s), date math
+charts-api             7 tests  ranking + tie-breaks, cache hit behaviour, input validation (400s), date math, config file loads
 catalog-api            5 tests  MockMvc: 200/404 ProblemDetail, validation rejects bad ISRC, bounded limits
-catalog-ingest-lambda  5 tests  ISRC normalization, last-wins dedupe, quarantine reasons, idempotent keys
+catalog-ingest-lambda  7 tests  ISRC normalization, last-wins dedupe, quarantine reasons, output keys per
+                                label and on redelivery
 ```

@@ -1,5 +1,4 @@
 # Build first:  ./gradlew build   then:  docker compose up -d --build
-# Expects the music-streaming-pipeline repo checked out next to this one (for the analytics schema).
 services:
   cassandra:
     image: cassandra:4.1
@@ -18,7 +17,7 @@ services:
       cassandra: { condition: service_healthy }
     volumes:
       - ./cassandra/catalog-schema.cql:/catalog.cql:ro
-      - ../music-streaming-pipeline/cassandra/schema.cql:/analytics.cql:ro
+      - ./cassandra/analytics-schema.cql:/analytics.cql:ro
     entrypoint: ["/bin/sh", "-c", "cqlsh cassandra -f /catalog.cql && cqlsh cassandra -f /analytics.cql"]
 
   charts-api:

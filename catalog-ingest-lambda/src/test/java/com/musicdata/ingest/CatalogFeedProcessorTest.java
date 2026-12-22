@@ -7,7 +7,6 @@ import com.musicdata.ingest.CatalogFeedProcessor.NormalizedTrack;
 import com.musicdata.ingest.CatalogFeedProcessor.Rejected;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -52,14 +51,6 @@ class CatalogFeedProcessorTest {
     assertTrue(rejected.get(2).reason().startsWith("duration_ms out of range"));
     assertTrue(rejected.get(3).reason().startsWith("invalid release_date"));
     assertEquals("malformed JSON", rejected.get(4).reason());
-  }
-
-  @Test
-  void outputKeysAreDeterministicSoRetriesOverwrite() {
-    assertEquals("label-delivery", CatalogFeedHandler.baseName("incoming/2026/label-delivery.jsonl"));
-    assertEquals(
-        "curated/catalog/ingest_date=2026-10-13/label-delivery.jsonl",
-        CatalogFeedHandler.curatedKey("label-delivery", LocalDate.parse("2026-10-13")));
   }
 
   @Test
