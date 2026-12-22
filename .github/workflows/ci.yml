@@ -18,6 +18,18 @@ jobs:
         run: |
           docker build -t charts-api:${{ github.sha }} charts-api
           docker build -t catalog-api:${{ github.sha }} catalog-api
+      - name: Start the stack and call both APIs
+        run: |
+          docker compose up -d --build
+          get() { curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "$1"; echo; }
+          get localhost:8080/v1/charts/trending/US?limit=10
+          get localhost:8090/actuator/health
+          curl -fsS -X PUT localhost:8090/v1/tracks/t000001 -H 'Content-Type: application/json' \
+            -d '{"isrc":"USRC17607839","title":"Song","artistId":"a00001","durationMs":210000,"releaseDate":"2026-09-01","genres":["pop"]}'
+          get localhost:8090/v1/artists/a00001/tracks | grep t000001
+      - name: Service logs
+        if: failure()
+        run: docker compose logs --tail 100
       - uses: actions/upload-artifact@v4
         with:
           name: catalog-ingest-lambda
