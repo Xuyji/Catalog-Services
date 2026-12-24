@@ -76,8 +76,8 @@ public class CatalogService {
     Optional<Stored> before = stored(track.trackId());
     long now = micros(Instant.now());
     // Another track may hold the ISRC. A single save is still allowed, but does not take it over.
-    claimIsrc(track);
-    write(track, before, before.map(b -> Math.max(now, b.writtenAt() + 1)).orElse(now));
+    claimIsrc(track, before);
+    write(track, null, before, before.map(b -> Math.max(now, b.writtenAt() + 1)).orElse(now));
     return track;
   }
 
@@ -93,15 +93,13 @@ public class CatalogService {
     if (before.isPresent() && before.get().writtenAt() > writtenAt) {
       return new ImportResult(Status.STALE, "a newer version is stored");
     }
-    String holder = claimIsrc(track);
+    String holder = claimIsrc(track, before);
     if (!holder.equals(track.trackId())) {
       return new ImportResult(Status.DUPLICATE, "ISRC is already held by " + holder);
     }
     // Null columns are not written, so an existing country and genres are kept.
-    cassandra.insert(
-        new Artist(track.artistId(), artistName, null, null),
-        InsertOptions.builder().timestamp(writtenAt).build());
-    Stored after = write(track, before, writtenAt);
+    Artist artist = new Artist(track.artistId(), artistName, null, null);
+    Stored after = write(track, artist, before, writtenAt);
     return after.writtenAt() > writtenAt
         ? new ImportResult(Status.STALE, "a newer version was stored at the same time")
         : new ImportResult(Status.IMPORTED, null);
@@ -114,12 +112,16 @@ public class CatalogService {
    * leave a {@code tracks_by_artist} row. So after its own batch, every write reads the result and
    * deletes the rows that lost. The write that finishes last always sees all of them.
    *
+   * @param artist also written, unless null
    * @return what is stored now, which is a different write if that one was newer
    */
-  private Stored write(Track track, Optional<Stored> before, long writtenAt) {
+  private Stored write(Track track, Artist artist, Optional<Stored> before, long writtenAt) {
     CassandraBatchOperations batch = cassandra.batchOps().withTimestamp(writtenAt);
     if (before.isPresent() && !before.get().row(track.trackId()).equals(rowOf(track))) {
       batch = deleteRow(batch, before.get().row(track.trackId()));
+    }
+    if (artist != null) {
+      batch = batch.insert(artist);
     }
     batch.insert(track).insert(TrackByArtist.of(track)).insert(rowOf(track)).execute();
 
@@ -165,10 +167,14 @@ public class CatalogService {
    *
    * @return the id of the track that holds it
    */
-  private String claimIsrc(Track track) {
-    Optional<String> holder = trackIdByIsrc(track.isrc());
-    if (holder.isPresent()) {
-      return holder.get();
+  private String claimIsrc(Track track, Optional<Stored> before) {
+    // A stored track normally holds its ISRC already, and reading that is cheaper than a
+    // transaction. A new track normally does not, so it goes straight to the transaction.
+    if (before.isPresent()) {
+      Optional<String> holder = trackIdByIsrc(track.isrc());
+      if (holder.isPresent()) {
+        return holder.get();
+      }
     }
     boolean claimed =
         cassandra
@@ -214,8 +220,8 @@ public class CatalogService {
 
   /** Writes a stored track again with its own timestamp, which restores any missing copy. */
   void rewrite(Track track, Stored stored) {
-    claimIsrc(track);
-    write(track, Optional.of(stored), stored.writtenAt());
+    claimIsrc(track, Optional.of(stored));
+    write(track, null, Optional.of(stored), stored.writtenAt());
   }
 
   static long micros(Instant time) {

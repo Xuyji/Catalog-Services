@@ -14,11 +14,17 @@ import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
@@ -27,8 +33,8 @@ import software.amazon.awssdk.services.s3.S3Client;
 /**
  * Imports curated track files into catalog-api, in batches.
  *
- * <p>Progress is saved after every batch. After a crash, at most one batch is sent again, and that
- * changes nothing because the API updates tracks by id. Two loaders on different computers are also
+ * <p>Progress is saved after every batch. After a crash, only the batches that were on their way are
+ * sent again, and that changes nothing because the API updates tracks by id. Two loaders on different computers are also
  * safe: they repeat work, but the newest delivery of each track wins.
  */
 public final class CatalogLoader {
@@ -39,6 +45,7 @@ public final class CatalogLoader {
         SOURCE             s3://bucket/curated/catalog/, one s3:// file, or a local file or folder
         --api URL          catalog-api address (default http://localhost:8090)
         --batch-size N     lines per batch, 1 to 500 (default 100)
+        --workers N        batches sent at the same time, 1 to 32 (default 8)
         --max-attempts N   tries per batch before stopping, 1 to 10 (default 5)
         --state-dir DIR    where progress is kept (default .catalog-loader)
       Exit code: 0 all files finished, 1 not all finished (run again to continue), 2 wrong usage.""";
@@ -50,6 +57,7 @@ public final class CatalogLoader {
   private final CatalogApiClient client;
   private final String api;
   private final int batchSize;
+  private final int workers;
   private final Path stateDir;
   private final CountDownLatch stop;
 
@@ -58,12 +66,14 @@ public final class CatalogLoader {
       CatalogApiClient client,
       String api,
       int batchSize,
+      int workers,
       Path stateDir,
       CountDownLatch stop) {
     this.source = source;
     this.client = client;
     this.api = api;
     this.batchSize = batchSize;
+    this.workers = workers;
     this.stateDir = stateDir;
     this.stop = stop;
   }
@@ -96,6 +106,7 @@ public final class CatalogLoader {
     String from = null;
     String api = "http://localhost:8090";
     int batchSize = 100;
+    int workers = 8;
     int maxAttempts = 5;
     Path stateDir = Path.of(".catalog-loader");
     CuratedSource source;
@@ -105,6 +116,7 @@ public final class CatalogLoader {
         switch (args[i]) {
           case "--api" -> api = value(args, ++i).replaceAll("/+$", "");
           case "--batch-size" -> batchSize = number(args, ++i, 500);
+          case "--workers" -> workers = number(args, ++i, 32);
           case "--max-attempts" -> maxAttempts = number(args, ++i, 10);
           case "--state-dir" -> stateDir = Path.of(value(args, ++i));
           default -> {
@@ -136,7 +148,7 @@ public final class CatalogLoader {
       System.err.println("S3: " + e.getMessage());
       return 2;
     }
-    return new CatalogLoader(source, client, api, batchSize, stateDir, stop).load() ? 0 : 1;
+    return new CatalogLoader(source, client, api, batchSize, workers, stateDir, stop).load() ? 0 : 1;
   }
 
   /** Returns false if any file is unfinished. */
@@ -194,12 +206,7 @@ public final class CatalogLoader {
       CuratedSource.Content content = item.content().read();
       List<String> lines = new String(content.bytes(), StandardCharsets.UTF_8).lines().toList();
       Map<String, Integer> lastLines = lastLines(lines);
-      while (state.linesDone < lines.size()) {
-        if (stop.getCount() == 0) {
-          throw new IOException("asked to stop");
-        }
-        importBatch(lines, lastLines, content.deliveredAt(), state);
-      }
+      importLines(lines, lastLines, content.deliveredAt(), state);
       state.status = Status.COMPLETED;
     } catch (IOException | SdkException | DateTimeParseException e) {
       state.status = Status.FAILED;
@@ -236,16 +243,56 @@ public final class CatalogLoader {
     return last;
   }
 
-  /** Changes the state only once the whole batch has a final result. */
-  private void importBatch(
+  /**
+   * Sends several batches at once, but saves them in file order. So everything up to
+   * {@code linesDone} is always finished, whichever batch fails.
+   */
+  private void importLines(
       List<String> lines, Map<String, Integer> lastLines, Instant deliveredAt, ImportState state)
       throws IOException, InterruptedException {
-    int end = Math.min(state.linesDone + batchSize, lines.size());
+    Deque<Future<Batch>> sent = new ArrayDeque<>();
+    int next = state.linesDone;
+    ExecutorService threads = Executors.newFixedThreadPool(workers);
+    try {
+      while (true) {
+        while (sent.size() < workers && next < lines.size() && stop.getCount() > 0) {
+          int start = next;
+          next = Math.min(start + batchSize, lines.size());
+          int end = next;
+          sent.add(threads.submit(() -> sendBatch(lines, start, end, lastLines, deliveredAt)));
+        }
+        if (sent.isEmpty()) {
+          break;
+        }
+        save(sent.remove().get(), state);
+      }
+    } catch (ExecutionException e) {
+      throw e.getCause() instanceof IOException cause ? cause : new IOException(e.getCause());
+    } finally {
+      threads.shutdownNow();
+      threads.awaitTermination(5, TimeUnit.SECONDS);
+    }
+    if (next < lines.size()) {
+      throw new IOException("asked to stop");
+    }
+  }
+
+  private record Batch(
+      int end,
+      int repeated,
+      List<ObjectNode> items,
+      List<Integer> itemLines,
+      List<CatalogApiClient.Result> results,
+      List<Rejection> rejections) {}
+
+  private Batch sendBatch(
+      List<String> lines, int start, int end, Map<String, Integer> lastLines, Instant deliveredAt)
+      throws IOException, InterruptedException {
     List<ObjectNode> items = new ArrayList<>();
     List<Integer> itemLines = new ArrayList<>();
     int repeated = 0;
     List<Rejection> rejections = new ArrayList<>();
-    for (int lineNumber = state.linesDone + 1; lineNumber <= end; lineNumber++) {
+    for (int lineNumber = start + 1; lineNumber <= end; lineNumber++) {
       String line = lines.get(lineNumber - 1);
       if (line.isBlank()) {
         continue;
@@ -264,23 +311,28 @@ public final class CatalogLoader {
     }
     List<CatalogApiClient.Result> results =
         items.isEmpty() ? List.of() : client.send(items, deliveredAt);
+    return new Batch(end, repeated, items, itemLines, results, rejections);
+  }
 
-    state.outdated += repeated;
-    for (int i = 0; i < results.size(); i++) {
-      switch (results.get(i).status()) {
+  private void save(Batch batch, ImportState state) throws IOException {
+    List<Rejection> rejections = new ArrayList<>(batch.rejections());
+    state.outdated += batch.repeated();
+    for (int i = 0; i < batch.results().size(); i++) {
+      CatalogApiClient.Result result = batch.results().get(i);
+      switch (result.status()) {
         case "IMPORTED" -> state.imported++;
         case "DUPLICATE" -> state.duplicates++;
         case "STALE" -> state.outdated++;
         default ->
             rejections.add(
                 new Rejection(
-                    itemLines.get(i),
-                    items.get(i).path("trackId").asText(),
-                    results.get(i).detail()));
+                    batch.itemLines().get(i),
+                    batch.items().get(i).path("trackId").asText(),
+                    result.detail()));
       }
     }
     rejections.forEach(state::reject);
-    state.linesDone = end;
+    state.linesDone = batch.end();
     state.save(stateDir);
     System.out.println("  " + state.linesDone + " lines done");
   }

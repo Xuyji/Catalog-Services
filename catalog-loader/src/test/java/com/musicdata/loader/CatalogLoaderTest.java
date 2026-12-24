@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
@@ -29,6 +30,7 @@ class CatalogLoaderTest {
   private Path files;
   private FakeCatalogApi api;
   private CountDownLatch stop = new CountDownLatch(1);
+  private int workers = 1;
 
   @BeforeEach
   void setUp() throws IOException {
@@ -161,9 +163,45 @@ class CatalogLoaderTest {
     var client = new CatalogApiClient(api.url(), 5, Duration.ofHours(1), stop);
     assertFalse(
         new CatalogLoader(
-                CuratedSource.local(files), client, api.url(), 10, temp.resolve("state"), stop)
+                CuratedSource.local(files), client, api.url(), 10, workers, temp.resolve("state"), stop)
             .load());
     assertTrue(state(file).error.contains("asked to stop"), state(file).error);
+  }
+
+  @Test
+  @Timeout(20)
+  void severalWorkersSendAtOnce() throws Exception {
+    Path file = write("a.jsonl", 1, tracks(1, 40));
+    workers = 4;
+    CountDownLatch together = new CountDownLatch(4);
+    api.httpStatus =
+        request -> {
+          together.countDown();
+          try {
+            return together.await(5, TimeUnit.SECONDS) ? 200 : 400; // 400: they came one by one
+          } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+          }
+        };
+    assertTrue(load(5));
+    assertEquals(40, api.stored.size());
+    assertEquals(40, state(file).imported);
+  }
+
+  @Test
+  void progressNeverSkipsAnUnfinishedBatch() throws Exception {
+    Path file = write("a.jsonl", 1, tracks(1, 40));
+    workers = 4;
+    // The second batch never works. Later ones do.
+    api.outcome = id -> id.equals(id(7)) ? "FAILED" : "IMPORTED";
+    assertFalse(load(5));
+    assertEquals(5, state(file).linesDone);
+    assertEquals(5, state(file).imported);
+
+    api.outcome = id -> "IMPORTED";
+    assertTrue(load(5));
+    assertEquals(40, api.stored.size());
+    assertEquals(40, state(file).imported);
   }
 
   @Test
@@ -231,6 +269,7 @@ class CatalogLoaderTest {
     assertEquals(2, run(file, "--batch-size", "501"));
     assertEquals(2, run(file, "--batch-size"));
     assertEquals(2, run(file, "--unknown"));
+    assertEquals(2, run(file, "--workers", "0"));
     assertEquals(2, run(file, "--api", "not a url"));
     assertEquals(2, run("s3://"));
   }
@@ -241,7 +280,7 @@ class CatalogLoaderTest {
     String state = temp.resolve("state").toString();
     assertEquals(
         0,
-        run(file, "--api", api.url() + "/", "--batch-size", "2", "--state-dir", state));
+        run(file, "--api", api.url() + "/", "--batch-size", "2", "--workers", "1", "--state-dir", state));
     assertEquals(List.of(2, 2, 1), api.batchSizes);
   }
 
@@ -256,7 +295,7 @@ class CatalogLoaderTest {
   private boolean load(int batchSize, String url) throws Exception {
     CatalogApiClient client = new CatalogApiClient(url, 2, Duration.ofMillis(1), stop);
     return new CatalogLoader(
-            CuratedSource.local(files), client, url, batchSize, temp.resolve("state"), stop)
+            CuratedSource.local(files), client, url, batchSize, workers, temp.resolve("state"), stop)
         .load();
   }
 

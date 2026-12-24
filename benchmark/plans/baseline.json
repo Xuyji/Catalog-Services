@@ -1,9 +1,0 @@
-{
- "versions": {"before": {"api": "catalog-api/build/libs/catalog-api-1.0.0.jar", "loader": "catalog-loader/build/install/catalog-loader/bin/catalog-loader"}},
- "repeats": 3,
- "runs": [
-  {"records": 1000}, {"records": 10000},
-  {"records": 10000, "batch": 10, "repeats": 1}, {"records": 10000, "batch": 500, "repeats": 1}
- ],
- "profiles": [{"version": "before", "records": 20000, "batch": 100}]
-}

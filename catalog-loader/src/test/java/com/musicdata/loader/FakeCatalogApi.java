@@ -5,25 +5,27 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Function;
 
 /** The batch endpoint over real HTTP. Like the real one, it keeps the newest delivery. */
 final class FakeCatalogApi implements AutoCloseable {
 
-  final Map<String, JsonNode> stored = new LinkedHashMap<>();
-  private final Map<String, Instant> times = new HashMap<>();
-  final List<Integer> batchSizes = new ArrayList<>();
+  final Map<String, JsonNode> stored = new ConcurrentHashMap<>();
+  private final Map<String, Instant> times = new ConcurrentHashMap<>();
+  final List<Integer> batchSizes = new CopyOnWriteArrayList<>();
   /** Status of one track, by id. */
   Function<String, String> outcome = id -> "IMPORTED";
   /** HTTP status of the next request. */
   Function<Integer, Integer> httpStatus = request -> 200;
 
   private final HttpServer server;
+  private final ExecutorService threads = Executors.newCachedThreadPool();
 
   FakeCatalogApi() throws IOException {
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -56,6 +58,7 @@ final class FakeCatalogApi implements AutoCloseable {
           exchange.getResponseBody().write(reply);
           exchange.close();
         });
+    server.setExecutor(threads);
     server.start();
   }
 
@@ -66,5 +69,6 @@ final class FakeCatalogApi implements AutoCloseable {
   @Override
   public void close() {
     server.stop(0);
+    threads.shutdownNow();
   }
 }
