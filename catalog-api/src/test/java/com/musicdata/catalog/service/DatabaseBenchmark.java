@@ -96,6 +96,8 @@ public class DatabaseBenchmark {
                 .withString(DefaultDriverOption.REQUEST_CONSISTENCY, "LOCAL_QUORUM")
                 .withString(DefaultDriverOption.REQUEST_SERIAL_CONSISTENCY, "LOCAL_SERIAL")
                 .withInt(DefaultDriverOption.CONNECTION_POOL_LOCAL_SIZE, connections)
+                // Cassandra warns about every batch over 5 KB. Writing that down would be timed too.
+                .withBoolean(DefaultDriverOption.REQUEST_LOG_WARNINGS, false)
                 .build())
         .build();
   }

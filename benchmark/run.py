@@ -264,8 +264,9 @@ class Sampler(threading.Thread):
             seen = [s for s in self.samples if name in s]
             if len(seen) > 1:
                 seconds = seen[-1]["t"] - seen[0]["t"]
-                out[name] = {"cpu_cores": round((seen[-1][name][0] - seen[0][name][0]) / seconds, 2),
-                             "cpu_seconds": round(seen[-1][name][0] - seen[0][name][0], 1),
+                cpu = [s[name][0] for s in seen]  # starts again from 0 if the process was restarted
+                spent = sum(b - a if b >= a else b for a, b in zip(cpu, cpu[1:]))
+                out[name] = {"cpu_cores": round(spent / seconds, 2), "cpu_seconds": round(spent, 1),
                              "peak_memory_mb": round(max(s[name][1] for s in seen) / 1e6)}
         used = [b - a for a, b in zip(first["machine"], last["machine"])]
         total = sum(used) or 1  # user nice system idle iowait irq softirq steal
