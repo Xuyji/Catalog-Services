@@ -206,11 +206,18 @@ jobs:
           done
       - name: The tables agree, and the check notices when they do not
         run: |
-          check() { docker compose run --rm -T catalog-api --spring.profiles.active=check "$@" 2>&1 | grep -E '^(DIFFERENT|Checked|  repaired)'; }
-          check | tee check.txt; grep -F 'remaining: 0' check.txt
-          docker compose exec -T cassandra cqlsh -e "INSERT INTO music_catalog.tracks_by_artist (artist_id, release_date, track_id, title) VALUES ('nobody', '2026-01-01', 't000001', 'x')"
-          if docker compose run --rm -T catalog-api --spring.profiles.active=check > /dev/null 2>&1; then echo "missed it"; exit 1; fi
-          check --repair | tee check.txt; grep -F 'repaired' check.txt; grep -F 'remaining: 0' check.txt
+          check() { # prints the report, or everything if there is none
+            local status=0
+            docker compose run --rm -T catalog-api --spring.profiles.active=check "$@" > all.txt 2>&1 || status=$?
+            grep -E '^(DIFFERENT|Checked|  repaired)' all.txt || cat all.txt
+            return $status
+          }
+          check
+          docker compose exec -T cassandra cqlsh -e "INSERT INTO music_catalog.tracks_by_artist (artist_id, release_date, track_id, title, isrc, duration_ms) VALUES ('nobody', '2026-01-01', 't000001', 'x', 'GBAYE0601498', 1)"
+          if check; then echo "missed it"; exit 1; fi
+          grep -F 'DIFFERENT artist nobody lists t000001' all.txt > /dev/null
+          check --repair
+          grep -F 'repaired' all.txt > /dev/null
       - name: Container logs
         if: always()
         run: docker logs --tail 40 fn; docker logs --tail 50 s3; docker compose logs --tail 60 catalog-api
