@@ -9,7 +9,7 @@ once, so every step gives the same result when repeated. Nothing here is "exactl
 |---|---|
 | Lambda | Each output stores the S3 sequencer of its event. Events that are not newer are skipped, and writes are conditional on the output not having changed |
 | Delivery time | The function stores the event time on the curated file. A new version of a file always gets a later time than the one it replaces |
-| Loader | Saves progress after each batch, and sends the delivery time with every batch |
+| Loader | Sends several batches at once, but only saves progress up to the first one that is not finished. Sends the delivery time with every batch |
 | API | Uses the delivery time as the Cassandra write timestamp, so Cassandra keeps the newest version whatever order writes arrive in |
 | Copies of a track | `tracks`, `tracks_by_artist` and `artist_rows_by_track` are written in one logged batch: all or none. Each write then removes rows left by an overlapping, older write |
 | Duplicate songs | A track must claim its ISRC first, with a lightweight transaction. Only one track can win |
@@ -24,7 +24,7 @@ They hold while Cassandra's quorum reads and writes work and computers' clocks a
 2. **The newest delivery wins.** An older file, a late event or a slow retry never replaces a newer track.
 3. **Imports store a song once.** Two track ids cannot both be imported with one ISRC.
 4. **A track is stored with its copies or not at all**, although readers can briefly see one before the other.
-5. **No finished batch is lost.** An interrupted import repeats at most one batch.
+5. **No finished batch is lost.** An interrupted import repeats at most the batches it was sending, 8 by default.
 6. **One bad record or file does not stop the others.** Three failed files in a row do, because then the API or S3
    is the problem.
 
@@ -43,8 +43,8 @@ They hold while Cassandra's quorum reads and writes work and computers' clocks a
 | Cassandra or the API is down for longer | The loader stops with exit code 1. Run it again to continue | CI |
 | The API answers 500 or 503 | Up to 5 tries per batch, with pauses that double from about 1 second and vary at random | Unit |
 | Some tracks of a batch fail | Only those are sent again | Unit |
-| The loader is asked to stop (Ctrl+C, `SIGTERM`) | It finishes the current batch and saves its progress | Unit, CI |
-| The loader is killed | The next run continues after the last finished batch | CI (5,000 tracks) |
+| The loader is asked to stop (Ctrl+C, `SIGTERM`) | It finishes the batches it is sending and saves its progress | Unit, CI |
+| The loader is killed | The next run continues after the last saved batch | CI (5,000 tracks) |
 | The same file is delivered again | Imported again, with no change | Unit, CI |
 | A corrected file replaces an earlier one | Its tracks are updated. Loading the old file later changes nothing | Unit, CI |
 | Two loaders import two versions at once | The newer version is stored, with no leftovers | CI (1,000 tracks) |
