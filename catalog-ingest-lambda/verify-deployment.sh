@@ -52,4 +52,8 @@ echo "      $line"
 check "failure queue is empty" 0 "$(aws sqs get-queue-attributes --queue-url "$queue" \
   --attribute-names ApproximateNumberOfMessages --query 'Attributes.ApproximateNumberOfMessages' --output text)"
 
-((failures == 0)) && echo "All checks passed." || { echo "$failures check(s) failed."; exit 1; }
+if ((failures > 0)); then
+  echo "$failures check(s) failed."
+  exit 1
+fi
+echo "All checks passed."
