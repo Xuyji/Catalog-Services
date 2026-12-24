@@ -31,3 +31,19 @@ CREATE TABLE IF NOT EXISTS music_catalog.artists (
   country    text,
   genres     set<text>
 );
+
+-- Which track holds an ISRC, so an import does not store the same recording under a second id.
+-- Rows written before this table existed are added the next time they are saved.
+CREATE TABLE IF NOT EXISTS music_catalog.tracks_by_isrc (
+  isrc      text PRIMARY KEY,
+  track_id  text
+);
+
+-- Every tracks_by_artist row a track has been written to. When two writes to one track overlap, this
+-- is how the leftover row is found and deleted. Normally it holds one row per track.
+CREATE TABLE IF NOT EXISTS music_catalog.artist_rows_by_track (
+  track_id      text,
+  artist_id     text,
+  release_date  date,
+  PRIMARY KEY ((track_id), artist_id, release_date)
+);

@@ -17,6 +17,7 @@ spec:
         prometheus.io/path: /actuator/prometheus
         prometheus.io/port: "8080"
     spec:
+      terminationGracePeriodSeconds: 40  # 5 s to drain, then up to 30 s for running requests
       containers:
         - name: catalog-api
           image: ghcr.io/YOUR_GITHUB_USER/catalog-api:1.0.0

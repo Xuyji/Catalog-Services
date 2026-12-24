@@ -135,6 +135,22 @@ class CatalogFeedHandlerTest {
     assertTrue(s3.body(CURATED).contains("New title"));
   }
 
+  @Test
+  void curatedFileSaysWhenItWasDelivered() {
+    upload(IN, track("USRC17607839", "Song"));
+    notify(IN, "01");
+    assertEquals("2026-12-01T09:30:00Z", deliveredAt());
+    // The test event always has the same time. A newer version must still get a later one.
+    notify(IN, "02");
+    assertEquals("2026-12-01T09:30:00.001Z", deliveredAt());
+    notify(IN, "02");
+    assertEquals("2026-12-01T09:30:00.001Z", deliveredAt());
+  }
+
+  private String deliveredAt() {
+    return s3.objects.get(CURATED).metadata().get("delivered-at");
+  }
+
   // Failure paths
 
   @Test

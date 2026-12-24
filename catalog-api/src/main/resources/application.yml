@@ -9,6 +9,7 @@ spring:
     request:
       timeout: 500ms
       consistency: local_quorum
+      serial-consistency: local_serial
   cache:
     cache-names: tracks,artists
     caffeine:

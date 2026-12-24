@@ -33,21 +33,36 @@ jobs:
       - uses: actions/checkout@v4
       - run: sam validate --lint --region us-east-2
         working-directory: catalog-ingest-lambda
-      - run: shellcheck catalog-ingest-lambda/*.sh
+      - run: shellcheck catalog-ingest-lambda/*.sh catalog-ingest-lambda/src/test/resources/*.sh
+      - run: catalog-ingest-lambda/src/test/resources/redrive-test.sh
 
-  lambda-container:
-    name: Packaged function in AWS's Lambda image
+  end-to-end:
+    name: S3 file to Cassandra, end to end
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash   # named, so that GitHub adds pipefail: a failure inside a pipe counts
     env:
       AWS_ACCESS_KEY_ID: local
       AWS_SECRET_ACCESS_KEY: local
       AWS_REGION: us-east-1
       AWS_ENDPOINT_URL_S3: http://127.0.0.1:9090   # S3Mock, not AWS
+      API: http://localhost:8090
+      LOADER: catalog-loader/build/install/catalog-loader/bin/catalog-loader
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :catalog-api:bootJar :catalog-loader:installDist
       - uses: actions/download-artifact@v4
         with: { name: catalog-ingest-lambda }
+      - name: Start catalog-api with Cassandra
+        run: docker compose up -d --build catalog-api
+      - name: Simultaneous writes and repairs against Cassandra
+        run: CASSANDRA_TEST=true ./gradlew :catalog-api:test --tests '*CatalogCassandraTest' --info | grep -E 'PASSED|FAILED|Simultaneous|Error|expected|BUILD'
       - name: Start S3Mock and the function
         run: |
           unzip -q catalog-ingest-lambda.zip -d task
@@ -71,9 +86,141 @@ jobs:
           test "$(aws s3 cp s3://demo/curated/catalog/labelA/tracks.jsonl - | grep -c .)" = 2
           test "$(aws s3 cp s3://demo/quarantine/labelA/tracks.jsonl.errors.jsonl - | grep -c .)" = 5
           docker logs fn 2>&1 | grep -F '"outcome":"DUPLICATE"'
+      - name: Two workers get the same event at the same moment
+        run: |
+          # A second function container. Lambda runs a failed event again, so this does too.
+          docker run -d --name fn2 -p 8081:8080 -v "$PWD/task:/var/task:ro" \
+            -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_REGION \
+            -e AWS_ENDPOINT_URL_S3=http://172.17.0.1:9090 \
+            public.ecr.aws/lambda/java:17 com.musicdata.ingest.CatalogFeedHandler::handleRequest
+          invoke() { curl -fsS --retry 10 --retry-delay 1 --retry-all-errors -d @"$2" \
+            "http://127.0.0.1:$1/2015-03-31/functions/function/invocations"; echo; }
+          mkdir race
+          for n in $(seq 10); do
+            aws s3 cp --quiet catalog-ingest-lambda/src/test/resources/label-delivery.jsonl "s3://demo/incoming/race/$n.jsonl"
+            sed -e "s/%BUCKET%/demo/; s/%KEY%/incoming%2Frace%2F$n.jsonl/; s/%SEQUENCER%/0A/" \
+              catalog-ingest-lambda/src/test/resources/s3-object-created.json > race/event.json
+            invoke 8080 race/event.json > "race/$n.a" & invoke 8081 race/event.json > "race/$n.b"; wait
+            invoke 8080 race/event.json > "race/$n.retry"
+            echo "$n: $(cut -c1-150 "race/$n.a") | $(cut -c1-150 "race/$n.b") | retry: $(cut -c1-150 "race/$n.retry")"
+            grep -qF '"files":0' "race/$n.retry"
+            cat "race/$n.a" "race/$n.b" | grep -F '"files":1' > /dev/null
+            test "$(aws s3 cp "s3://demo/curated/catalog/race/$n.jsonl" - | grep -c .)" = 2
+          done
+          echo "Stopped by a conditional write: $(cat race/*.a race/*.b | grep -c errorMessage || true) of 10"
+          aws s3 rm --quiet --recursive s3://demo/curated/catalog/race/
+      - name: Load the curated file into the catalog
+        run: |
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors $API/actuator/health; echo
+          # One of the two songs is already in the catalog under another id.
+          curl -fsS -X PUT $API/v1/tracks/t000001 -H 'Content-Type: application/json' \
+            -d '{"isrc":"GBAYE0601498","title":"Entered by hand","artistId":"a00001","durationMs":188000,"releaseDate":"2026-08-15"}'; echo
+          test "$(curl -s -o /dev/null -w '%{http_code}' $API/v1/tracks/t-usrc17607839)" = 404
+          $LOADER s3://demo/curated/catalog/ | tee load.txt
+          grep -F 'COMPLETED: 1 imported, 1 duplicates skipped, 0 outdated, 0 rejected' load.txt
+          curl -fsS $API/v1/tracks/t-usrc17607839 | tee track.json; echo
+          grep -F '"title":"First Song"' track.json
+          artist=$(jq -r .artistId track.json)
+          curl -fsS "$API/v1/artists/$artist" | grep -F '"name":"The Examples"'
+          curl -fsS "$API/v1/artists/$artist/tracks" | grep -F t-usrc17607839
+          curl -fsS $API/v1/tracks/t000001 | grep -F 'Entered by hand'
+          $LOADER s3://demo/curated/catalog/ | grep -F 'already imported'
+      - name: Deliver the same file again, then a corrected one, then load the old one late
+        run: |
+          src=catalog-ingest-lambda/src/test/resources
+          deliver() { # deliver <file> <sequencer>
+            aws s3 cp --quiet "$1" s3://demo/incoming/labelA/tracks.jsonl
+            sed -e "s/%BUCKET%/demo/; s/%KEY%/incoming%2FlabelA%2Ftracks.jsonl/; s/%SEQUENCER%/$2/" $src/s3-object-created.json > event.json
+            curl -fsS -d @event.json http://127.0.0.1:8080/2015-03-31/functions/function/invocations; echo
+          }
+          title() { curl -fsS $API/v1/tracks/t-usrc17607839 | jq -r .title; }
+          aws s3 cp --quiet s3://demo/curated/catalog/labelA/tracks.jsonl old.jsonl
+          sleep 1; deliver $src/label-delivery.jsonl 0B
+          $LOADER s3://demo/curated/catalog/ | grep -F 'COMPLETED: 1 imported, 1 duplicates'
+          test "$(title)" = "First Song"
+
+          sed 's/First Song/Corrected Song/g' $src/label-delivery.jsonl > corrected.jsonl
+          sleep 1; deliver corrected.jsonl 0C
+          $LOADER s3://demo/curated/catalog/ | grep -F 'COMPLETED: 1 imported, 1 duplicates'
+          test "$(title)" = "Corrected Song"
+
+          touch -d 2026-11-01 old.jsonl
+          $LOADER old.jsonl | grep -F 'COMPLETED: 0 imported, 1 duplicates skipped, 1 outdated'
+          test "$(title)" = "Corrected Song"
+      - name: Interrupt a large import in every way, then finish it
+        run: |
+          seq 5000 | awk '{printf "{\"isrc\":\"QZABC%07d\",\"title\":\"Song %d\",\"artist_name\":\"Artist %d\",\"duration_ms\":1000,\"release_date\":\"2026-01-01\"}\n", $1, $1, $1 % 100}' > large.jsonl
+          aws s3 cp --quiet large.jsonl s3://demo/incoming/labelB/large.jsonl
+          sed -e 's/%BUCKET%/demo/; s/%KEY%/incoming%2FlabelB%2Flarge.jsonl/; s/%SEQUENCER%/0B/' \
+            catalog-ingest-lambda/src/test/resources/s3-object-created.json > event.json
+          curl -fsS -d @event.json http://127.0.0.1:8080/2015-03-31/functions/function/invocations; echo
+          healthy() { curl -fsS -o /dev/null --retry 60 --retry-delay 2 --retry-all-errors $API/v1/artists/a00001/tracks; } # not cached
+          load() { $LOADER s3://demo/curated/catalog/ --batch-size 25 "$@"; }
+          run_until() { # run_until <line> <file>: starts the loader and returns once it reaches that line
+            $LOADER s3://demo/curated/catalog/ --batch-size 25 > "$2" 2>&1 & pid=$!
+            until grep -q " $1 lines done" "$2"; do kill -0 $pid; sleep 0.02; done
+          }
+          interrupted() { tail -3 "$1"; if grep -q ' COMPLETED' "$1"; then echo "finished too early"; exit 1; fi; }
+
+          echo "== asked to stop (SIGTERM)"
+          run_until 250 term.txt; kill -TERM $pid; wait $pid || true
+          interrupted term.txt; grep -F 'asked to stop' term.txt
+
+          echo "== killed (SIGKILL)"
+          run_until 750 kill.txt; kill -KILL $pid; wait $pid || true
+          interrupted kill.txt; grep -F 'continuing after line' kill.txt
+
+          echo "== Cassandra hangs for 4 seconds: the loader recovers alone"
+          run_until 1500 pause.txt; docker compose pause cassandra; sleep 4; docker compose unpause cassandra
+          grep -F 'to send again' pause.txt
+          until grep -q ' 2500 lines done' pause.txt; do kill -0 $pid; sleep 0.02; done
+
+          echo "== Cassandra goes down for longer: the loader stops"
+          docker compose stop cassandra
+          if wait $pid; then echo "should have failed"; exit 1; fi
+          interrupted pause.txt; grep -F 'FAILED database error' pause.txt
+          docker compose start cassandra; healthy
+
+          echo "== the API goes down"
+          docker compose stop catalog-api
+          if load --max-attempts 2; then echo "should have failed"; exit 1; fi
+          docker compose start catalog-api; healthy
+
+          load | tail -1 | tee finished.txt
+          grep -F 'COMPLETED: 5000 imported, 0 duplicates skipped, 0 outdated, 0 rejected' finished.txt
+      - name: Two loaders import an old and a new version at the same time
+        run: |
+          version() { seq 1000 | awk -v v="$1" '{printf "{\"trackId\":\"t-qzxyz%07d\",\"isrc\":\"QZXYZ%07d\",\"title\":\"%s\",\"artistName\":\"%s Artist %d\",\"durationMs\":1000,\"releaseDate\":\"2026-01-01\",\"genres\":[],\"explicit\":false}\n", $1, $1, v, v, $1 % 10}'; }
+          version Old > v1.jsonl; touch -d 2026-11-01 v1.jsonl
+          version New > v2.jsonl; touch -d 2026-11-02 v2.jsonl
+          $LOADER v1.jsonl --state-dir one --batch-size 50 > one.txt 2>&1 & old=$!
+          $LOADER v2.jsonl --state-dir two --batch-size 50 > two.txt 2>&1; wait $old
+          tail -1 one.txt; tail -1 two.txt
+          grep -F 'COMPLETED: 1000 imported' two.txt
+          cql() { docker compose exec -T cassandra cqlsh --request-timeout 60 -e "$1"; }
+          test "$(cql "SELECT title FROM music_catalog.tracks" | grep -cE '^ +New$')" = 1000
+          # 5000 tracks, 1000 more, the song loaded first, and the one entered by hand
+          for table in tracks tracks_by_artist tracks_by_isrc artist_rows_by_track; do
+            rows=$(cql "SELECT COUNT(*) FROM music_catalog.$table" | grep -oE '^ +[0-9]+$' | tr -d ' ')
+            echo "$table: $rows"; test "$rows" = 6002
+          done
+      - name: The tables agree, and the check notices when they do not
+        run: |
+          check() { # prints the report, or everything if there is none
+            local status=0
+            docker compose run --rm -T catalog-api --spring.profiles.active=check "$@" > all.txt 2>&1 || status=$?
+            grep -E '^(DIFFERENT|Checked|  repaired)' all.txt || cat all.txt
+            return $status
+          }
+          check
+          docker compose exec -T cassandra cqlsh -e "INSERT INTO music_catalog.tracks_by_artist (artist_id, release_date, track_id, title, isrc, duration_ms) VALUES ('nobody', '2026-01-01', 't000001', 'x', 'GBAYE0601498', 1)"
+          if check; then echo "missed it"; exit 1; fi
+          grep -F 'DIFFERENT artist nobody lists t000001' all.txt > /dev/null
+          check --repair
+          grep -F 'repaired' all.txt > /dev/null
       - name: Container logs
         if: always()
-        run: docker logs fn; docker logs --tail 50 s3
+        run: docker logs --tail 40 fn; docker logs --tail 50 s3; docker compose logs --tail 60 catalog-api
 
   docker-stack:
     name: Both APIs with Cassandra
