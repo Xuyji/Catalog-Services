@@ -75,7 +75,8 @@ Speeds are never compared with stored numbers, because GitHub's machines differ 
 unnoticed. [benchmark/](benchmark/README.md) has the detailed measurements.
 
 Why 25%: in [the first full run](https://github.com/Xuyji/Catalog-Services/actions/runs/51515861803), both versions had the same pipeline
-code, and still differed by 9% with one worker and 1% with eight.
+code, and still differed by 9% with one worker and 1% with eight. A real slowdown is caught: given the
+[benchmark results](benchmark/README.md) the wrong way round, with the old version as the new one, the check fails with "34% slower".
 
 ## Continuous integration
 
