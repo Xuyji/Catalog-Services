@@ -62,7 +62,7 @@ jobs:
       - name: Start catalog-api with Cassandra
         run: docker compose up -d --build catalog-api
       - name: Simultaneous writes and repairs against Cassandra
-        run: CASSANDRA_TEST=true ./gradlew :catalog-api:test --tests '*CatalogCassandraTest' --info | grep -E 'PASSED|FAILED|Simultaneous|Error|expected|BUILD'
+        run: CASSANDRA_TEST=true ./gradlew :catalog-api:test --tests '*CatalogCassandraTest' --tests '*DatabaseUseTest' --info | grep -E 'PASSED|FAILED|Simultaneous|Error|expected|BUILD'
       - name: Start S3Mock and the function
         run: |
           unzip -q catalog-ingest-lambda.zip -d task
