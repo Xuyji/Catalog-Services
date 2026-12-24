@@ -413,7 +413,7 @@ def build(name, version):
         time.sleep(60)
     else:
         raise SystemExit(f"could not build {name}")
-    version["api"] = str(source / "catalog-api/build/libs/catalog-api-1.0.0.jar")
+    version["api"] = str(next((source / "catalog-api/build/libs").glob("catalog-api-*[0-9].jar")))  # versions differ in number
     version["loader"] = str(source / "catalog-loader/build/install/catalog-loader/bin/catalog-loader")
 
 
