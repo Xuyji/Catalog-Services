@@ -1,6 +1,6 @@
 name: CI
 on:
-  push: { branches: [main] }
+  push: { branches: [main, aws-ingest] }
   pull_request:
 
 permissions:

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks a deployed stack: its settings, then one real delivery from upload to log line.
+# Checks a deployed stack: its settings, one real delivery from upload to log line, then a repeat of its event.
+# The output hides the bucket name, so it can be published.
 # Usage: ./verify-deployment.sh catalog-ingest-dev [region]
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -31,6 +32,7 @@ check "stack is deployed" "yes" "$([[ "$status" =~ ^(CREATE|UPDATE)_COMPLETE$ ]]
 bucket=$(output Bucket)
 logs=$(output LogGroup)
 queue=$(output FailureQueueUrl)
+function_name=$(output FunctionName)
 
 check "public access is blocked" "True True True True" "$(aws s3api get-public-access-block --bucket "$bucket" \
   --query 'PublicAccessBlockConfiguration.[BlockPublicAcls,BlockPublicPolicy,IgnorePublicAcls,RestrictPublicBuckets]' --output text | tr '\t' ' ')"
@@ -45,10 +47,28 @@ echo "      uploaded incoming/verify/$name; waiting up to ${wait_seconds}s"
 check "curated tracks" 2 "$(poll lines "curated/catalog/verify/$name")"
 check "quarantined lines" 5 "$(lines "quarantine/verify/$name.errors.jsonl")"
 
-find_log() { aws logs filter-log-events --log-group-name "$logs" --filter-pattern "\"$name\"" --query 'events[0].message' --output text; }
-line=$(poll find_log)
-check "log line says PROCESSED" "yes" "$([[ "$line" == *'"outcome":"PROCESSED"'* ]] && echo yes || echo "${line:-no log line}")"
-echo "      $line"
+find_log() { # find_log <text in the message> <other text in it>
+  aws logs filter-log-events --log-group-name "$logs" --filter-pattern "\"$1\"" \
+    --query "events[?contains(message, '$2')] | [0].message" --output text
+}
+field() { sed -nE "s/.*\"$1\":\"?([^\",}]*).*/\1/p"; } # one simple field of a JSON line
+line=$(poll find_log "$name" '"outcome":"PROCESSED"')
+check "log line says PROCESSED" "PROCESSED" "$(field outcome <<<"$line")"
+echo "      ${line//$bucket/<bucket>}" | sed 's/"_aws":.*"FunctionName"/"FunctionName"/'
+request=$(field requestId <<<"$line")
+report=$([[ -z "$request" ]] || poll find_log "$request" "Billed Duration")
+check "Lambda reported a duration" "yes" "$([[ "$report" == *"Billed Duration"* ]] && echo yes || echo no)"
+echo "      $report" | tr '\t' ' '
+
+# S3 rarely repeats an event by itself, so send this one again: same file, same sequencer.
+sequencer=$(aws s3api head-object --bucket "$bucket" --key "curated/catalog/verify/$name" --query Metadata.sequencer --output text || true)
+event=$(sed -e "s/%BUCKET%/$bucket/; s/%KEY%/incoming%2Fverify%2F$name/; s/%SEQUENCER%/$sequencer/" src/test/resources/s3-object-created.json)
+response=$(mktemp)
+aws lambda invoke --function-name "$function_name" --qualifier live --cli-binary-format raw-in-base64-out \
+  --payload "$event" "$response" >/dev/null || true
+check "repeated event is not processed" '{"files":0,"validRecords":0,"rejectedRecords":0}' "$(cat "$response")"
+rm -f "$response"
+check "log line says DUPLICATE" "DUPLICATE" "$(poll find_log "$name" '"outcome":"DUPLICATE"' | field outcome)"
 check "failure queue is empty" 0 "$(aws sqs get-queue-attributes --queue-url "$queue" \
   --attribute-names ApproximateNumberOfMessages --query 'Attributes.ApproximateNumberOfMessages' --output text)"
 

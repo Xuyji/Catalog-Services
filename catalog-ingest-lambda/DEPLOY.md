@@ -1,7 +1,8 @@
 # Deploy the ingestion function to AWS
 
 **Status:** this stack has not been deployed yet. The template passes `sam validate --lint`, and
-`verify-deployment.sh` has been tried only against a local AWS simulator, with a stand-in for the Lambda.
+`verify-deployment.sh` has been tried only against a local AWS simulator, where a small script ran the function's
+code in place of Lambda and its trigger.
 
 Commands run from the repository root unless they say otherwise, and use the `dev` environment. For `prod`,
 change `dev` everywhere.
@@ -82,10 +83,11 @@ uploaded code, in a stack named `aws-sam-cli-managed-default`.
 ```
 
 It checks that the bucket is private and encrypted and that logs expire. Then it uploads a sample delivery
-and waits for the curated file, the quarantine file and the log line, and checks that the failure queue is
-empty. It leaves its files under `verify/`, and exits with an error if any check fails.
+and waits for the curated file, the quarantine file, the log line and Lambda's billed duration. It sends the same
+event again, expects it to be skipped, and checks that the failure queue is empty. It leaves its files under
+`verify/`, and exits with an error if any check fails.
 
-It does not test duplicate events, retries or alarms.
+It does not test retries or alarms.
 
 ## If a delivery fails
 
