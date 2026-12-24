@@ -38,6 +38,8 @@ check "public access is blocked" "True True True True" "$(aws s3api get-public-a
   --query 'PublicAccessBlockConfiguration.[BlockPublicAcls,BlockPublicPolicy,IgnorePublicAcls,RestrictPublicBuckets]' --output text | tr '\t' ' ')"
 check "bucket is encrypted" "AES256" "$(aws s3api get-bucket-encryption --bucket "$bucket" \
   --query 'ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm' --output text)"
+check "unfinished uploads are removed" 1 "$(aws s3api get-bucket-lifecycle-configuration --bucket "$bucket" \
+  --query "Rules[?ID=='RemoveUnfinishedUploads'] | [0].AbortIncompleteMultipartUpload.DaysAfterInitiation" --output text)"
 check "logs expire" "yes" "$([[ "$(aws logs describe-log-groups --log-group-name-prefix "$logs" \
   --query 'logGroups[0].retentionInDays' --output text)" =~ ^[0-9]+$ ]] && echo yes || echo no)"
 

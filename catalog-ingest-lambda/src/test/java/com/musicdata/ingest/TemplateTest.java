@@ -52,6 +52,18 @@ class TemplateTest {
   }
 
   @Test
+  void onlyTestFilesExpire() {
+    JsonNode rules = resources.at("/CatalogBucket/Properties/LifecycleConfiguration/Rules");
+    assertEquals(2, rules.size());
+    assertEquals(1, rules.at("/0/AbortIncompleteMultipartUpload/DaysAfterInitiation").asInt());
+    assertFalse(rules.get(0).has("ExpirationInDays"), "this rule is for prod too");
+    JsonNode choice = rules.get(1); // !If [condition, for dev, otherwise]
+    assertEquals("IsDev", choice.get(0).asText());
+    assertEquals(7, choice.at("/1/ExpirationInDays").asInt());
+    assertEquals("AWS::NoValue", choice.get(2).asText());
+  }
+
+  @Test
   void functionCannotTriggerItself() {
     JsonNode rule = function.at("/Events/Delivery/Properties/Filter/S3Key/Rules/0");
     assertEquals("prefix", rule.get("Name").asText());

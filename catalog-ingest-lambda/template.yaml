@@ -17,6 +17,7 @@ Parameters:
 
 Conditions:
   SendsEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+  IsDev: !Equals [!Ref Environment, dev]
 
 Mappings:
   Settings:
@@ -42,6 +43,19 @@ Resources:
       OwnershipControls:
         Rules:
           - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: RemoveUnfinishedUploads   # their parts cost money but do not show up as files
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          # Test files go away even if nobody deletes the stack. Files in prod are kept.
+          - !If
+            - IsDev
+            - Id: ExpireTestFiles
+              Status: Enabled
+              ExpirationInDays: 7
+            - !Ref AWS::NoValue
 
   CatalogBucketPolicy:
     Type: AWS::S3::BucketPolicy
