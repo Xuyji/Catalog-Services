@@ -148,6 +148,29 @@ class CatalogFeedHandlerTest {
     assertEquals("2026-12-01T09:30:00.001Z", deliveredAt());
   }
 
+  @Test
+  void deliveryTimeIsTheEventTimeUnlessTheReplacedVersionIsAhead() {
+    upload(IN, track("USRC17607839", "Song"));
+    replacing("2026-12-01T09:29:59Z");
+    assertEquals("2026-12-01T09:30:00Z", deliveredAt());
+    replacing("2026-12-01T10:00:00Z");
+    assertEquals("2026-12-01T10:00:00.001Z", deliveredAt());
+  }
+
+  private void replacing(String previousDelivery) {
+    s3.store(CURATED, "", Map.of("sequencer", "00", "delivered-at", previousDelivery));
+    notify(IN, "01");
+  }
+
+  @Test
+  void lateEventKeepsTheErrorsOfANewerRejectedFile() {
+    upload(IN, "x".repeat((int) CatalogFeedHandler.MAX_INPUT_BYTES + 1));
+    notify(IN, "02");
+    upload(IN, "{not json");
+    notify(IN, "01");
+    assertTrue(s3.body(QUARANTINE).contains("the limit is 20971520"));
+  }
+
   private String deliveredAt() {
     return s3.objects.get(CURATED).metadata().get("delivered-at");
   }

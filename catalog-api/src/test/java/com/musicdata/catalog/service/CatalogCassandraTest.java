@@ -173,6 +173,18 @@ class CatalogCassandraTest {
   }
 
   @Test
+  void aWriteThatLosesDoesNotKeepTheIsrcItClaimed() throws Exception {
+    Track newer = track("t1", ISRC, "New", "a1");
+    deliver(newer, TUESDAY);
+    // The rest of an older write that had read the track before the newer one was stored.
+    catalog.rewrite(
+        track("t1", OTHER_ISRC, "Old", "a1"),
+        new CatalogService.Stored("a1", newer.releaseDate(), ISRC, CatalogService.micros(MONDAY)));
+    assertStored(newer);
+    assertEquals(Status.IMPORTED, deliver(track("t2", OTHER_ISRC, "Song", "a1"), MONDAY));
+  }
+
+  @Test
   void anImportKeepsTheArtistsCountryAndGenres() {
     cassandra.insert(
         new Artist("a1", "Name", "SE", Set.of("pop")),
