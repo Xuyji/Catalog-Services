@@ -133,6 +133,18 @@ The loader uses a new endpoint, `POST /v1/tracks/batch`, which takes up to 500 t
 `IMPORTED`, `STALE`, `DUPLICATE`, `INVALID` or `FAILED`. The existing endpoints are unchanged. Two new tables find
 duplicates and leftovers, so run `cassandra/catalog-schema.cql` again before upgrading an existing database.
 
+## Performance
+
+On one GitHub machine with 4 processors, shared by the loader, the API and a single Cassandra node:
+
+| | Result |
+|---|---|
+| 10,000 new tracks | 2,271 per second. Sending one batch at a time, as before: 426 |
+| 1,000,000 new tracks | 7 minutes |
+| Records lost in 57 imports, 9 of them with a crash or an outage | 0 of 2,019,000 |
+
+**This is not AWS and not production.** [benchmark/](benchmark/README.md) has all results, including reads that became slower, the method and the raw data.
+
 ## Security decisions
 
 | Decision | Why |
