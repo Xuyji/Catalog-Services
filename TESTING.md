@@ -26,7 +26,7 @@ from a clean clone on a GitHub machine:
 | Ten files, each given to two workers at the same moment | Always one correct result. In 6 of 10, S3Mock refused the second write. In the other 4, both wrote the same content | 3 s |
 | AWS template, scripts and alert rules | All passed | 25 s |
 
-**On real AWS,** only the ingestion function was tested, once, with version 1.0.0. The results are [in the README](README.md#aws-execution-evidence).
+**On real AWS,** only the ingestion function was tested, once, for version 1.0.0. The results are [in the README](README.md#aws-execution-evidence).
 [A larger test](catalog-ingest-lambda/AWS-TEST.md) is planned but has not been run.
 
 ## Which test covers what
