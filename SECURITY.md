@@ -44,14 +44,28 @@ Label files and API requests are not trusted.
 
 ## Dependencies
 
-Versions are fixed in the build files, and Docker images by version tag, not by digest. Nothing scans them for known weaknesses
-automatically.
+Versions are fixed in the build files, and Docker images by version tag, not by digest.
+
+On 24 December 2026, all 222 libraries that the four programs ship were looked up in the [OSV database](https://osv.dev). After upgrading
+Spring Boot, Dropwizard, the Cassandra driver, Jackson, Netty and Tomcat, **5 have known weaknesses, before it were 25**. All 5 belong to
+Spring Boot 3.5 and Spring Framework 6.2, and there is no fixed version of them before the next major one:
+
+| Weakness | Why it does not apply here |
+|---|---|
+| Request matchers, `GHSA-qrf8-rpgm-gx6r` | For Spring Security, which is not used |
+| Data binding, `GHSA-96vf-qc2m-7q49` | For form objects. The API only reads JSON and single parameters |
+| Jetty cookies, `GHSA-53cv-4frm-9p27` | The API runs on Tomcat and sets no cookies |
+| Error pages, `GHSA-549f-4rpc-3rw9` | The API has no HTML pages |
+| Server-sent events, `GHSA-cqhh-73qg-8434` and `GHSA-j9f9-w8pj-32f8` | Not used |
+| XSLT views, `GHSA-pc63-qcmh-9cmg` | Not used |
+
+This was one look on one day. Nothing repeats it automatically, and Docker images were not checked. The next step is Spring Boot 4.
 
 ## What is missing for real use
 
 1. Sign-in and rights for `catalog-api`, and a rate limit.
 2. TLS between the loader, the API and Cassandra, and a Cassandra login.
-3. A scan of dependencies and images.
+3. A regular scan of dependencies and images.
 4. A role of its own for the loader, tested with only the rights it needs.
 5. A record of who read or changed files: S3 access logging and CloudTrail data events are off.
 

@@ -4,8 +4,8 @@ Everything here runs from a clean clone, without an AWS account. S3 is always a 
 
 | Command | Needs | Runs |
 |---|---|---|
-| `./gradlew build` | JDK 17 | 132 unit and contract tests |
-| `./gradlew integrationTest` | JDK 17, Docker | 22 tests against a real Cassandra, which they start and remove themselves |
+| `./gradlew build` | JDK 17 | 137 unit and contract tests |
+| `./gradlew integrationTest` | JDK 17, Docker | 23 tests against a real Cassandra, which they start and remove themselves |
 | `e2e/run.sh` | Linux or WSL 2 with JDK 17, Docker, `curl`, `jq`, `unzip` | The whole pipeline, from a file in S3 to rows in Cassandra |
 
 `e2e/run.sh` removes its containers and files when everything passed. After a failure it leaves them for you to look at:

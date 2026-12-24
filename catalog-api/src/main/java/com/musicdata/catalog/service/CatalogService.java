@@ -234,8 +234,14 @@ public class CatalogService {
       leftovers.forEach(row -> deleteRow(cleanup, row));
       cassandra.execute(cleanup.build());
     }
+    // The ISRC that this track had, and the one claimed for this write if a newer write won.
+    // shortcut: writes that overlap without seeing each other can still leave a wrong claim, which
+    // the consistency check repairs. If tracks often change their ISRC, store the claims per track.
     if (before.isPresent() && !before.get().isrc().equals(after.isrc())) {
       releaseIsrc(before.get().isrc(), track.trackId());
+    }
+    if (!track.isrc().equals(after.isrc())) {
+      releaseIsrc(track.isrc(), track.trackId());
     }
     return after;
   }

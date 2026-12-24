@@ -219,8 +219,8 @@ free allowances.
 
 | Command | Runs |
 |---|---|
-| `./gradlew build` | 132 unit and contract tests. Needs only JDK 17 |
-| `./gradlew integrationTest` | 22 tests against a real Cassandra. Needs Docker |
+| `./gradlew build` | 137 unit and contract tests. Needs only JDK 17 |
+| `./gradlew integrationTest` | 23 tests against a real Cassandra. Needs Docker |
 | `e2e/run.sh` | The whole pipeline, from a file in S3Mock to rows in Cassandra, with failures caused on purpose |
 
 [CI](.github/workflows/ci.yml) runs all of them on every pull request. A separate check fails if a change makes imports more than

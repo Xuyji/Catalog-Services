@@ -21,11 +21,18 @@ Version 1.0.0 cleaned label files, but nothing brought the result into the catal
 - Two simultaneous writes to one track could leave an outdated row in the artist's list.
 - Statements were sent to Cassandra as full text every time. They are now prepared.
 
+**Libraries**
+
+- Spring Boot 3.3 to 3.5, Dropwizard 4 to 5, and newer versions of the Cassandra driver, Jackson, Netty and Tomcat. This leaves
+  [5 libraries with known weaknesses](SECURITY.md#dependencies) instead of 25.
+
 **Upgrade from 1.0.0**
 
 1. Run `cassandra/catalog-schema.cql` again. It adds two tables and changes no existing one.
 2. Start the new `catalog-api`.
 3. Optional: run the [consistency check with `--repair`](RELIABILITY.md#checking-the-database), so that tracks saved earlier also claim their ISRC.
+
+Some CloudWatch metrics of the function are gone, such as `FilesFailed`. Check your own alarms and dashboards.
 
 Existing requests and answers stay the same, except for the [length limits](API.md#compatibility). To go back, start the old version: it ignores the
 new tables. After returning to 1.1.0, run the check with `--repair`, because the old version does not fill them.

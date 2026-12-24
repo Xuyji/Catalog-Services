@@ -45,6 +45,9 @@ The answer is 200 even if single tracks failed. **Read the `status` of each one:
 | `INVALID` | A field is wrong. `detail` says which | Not before it is corrected |
 | `FAILED` | The database did not answer in time | Yes. Repeating is safe |
 
+Send each track only once per batch. Two versions with the same `deliveredAt` have no order, so their fields can mix. The loader sends only the
+last one.
+
 After three database errors in a row, the rest of the batch is answered with `FAILED` without being tried.
 
 ### Pages
