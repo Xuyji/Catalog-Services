@@ -15,6 +15,7 @@ import com.musicdata.catalog.model.ArtistRowByTrack;
 import com.musicdata.catalog.model.Track;
 import com.musicdata.catalog.model.TrackByArtist;
 import com.musicdata.catalog.model.TrackByIsrc;
+import io.micrometer.core.instrument.Metrics;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -113,6 +114,15 @@ class DatabaseUseTest {
             .distinct()
             .toList();
     assertEquals(List.of(), parsedEveryTime);
+  }
+
+  @Test
+  void everyRequestIsTimedByKind() {
+    deliver(track("t1", 1, "Song"), MONDAY);
+    for (String kind : List.of("read", "transaction", "batch")) {
+      assertTrue(
+          Metrics.timer("cassandra.requests", "kind", kind, "outcome", "success").count() > 0, kind);
+    }
   }
 
   @Test

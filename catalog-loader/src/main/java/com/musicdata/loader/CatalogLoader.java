@@ -18,6 +18,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -26,8 +27,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.LongAdder;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
+import software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsClient;
 import software.amazon.awssdk.services.s3.S3Client;
 
 /**
@@ -47,7 +50,8 @@ public final class CatalogLoader {
         --batch-size N     lines per batch, 1 to 500 (default 100)
         --workers N        batches sent at the same time, 1 to 32 (default 8)
         --max-attempts N   tries per batch before stopping, 1 to 10 (default 5)
-        --state-dir DIR    where progress is kept (default .catalog-loader)
+        --state-dir DIR    where progress and the log are kept (default .catalog-loader)
+        --log-group NAME   CloudWatch log group that also gets the log (default none)
       Exit code: 0 all files finished, 1 not all finished (run again to continue), 2 wrong usage.""";
 
   /** By then the API or S3 is the problem, not the files. */
@@ -60,6 +64,7 @@ public final class CatalogLoader {
   private final int workers;
   private final Path stateDir;
   private final CountDownLatch stop;
+  private final EventLog log;
 
   CatalogLoader(
       CuratedSource source,
@@ -68,7 +73,8 @@ public final class CatalogLoader {
       int batchSize,
       int workers,
       Path stateDir,
-      CountDownLatch stop) {
+      CountDownLatch stop,
+      EventLog log) {
     this.source = source;
     this.client = client;
     this.api = api;
@@ -76,6 +82,7 @@ public final class CatalogLoader {
     this.workers = workers;
     this.stateDir = stateDir;
     this.stop = stop;
+    this.log = log;
   }
 
   public static void main(String[] args) throws Exception {
@@ -109,6 +116,8 @@ public final class CatalogLoader {
     int workers = 8;
     int maxAttempts = 5;
     Path stateDir = Path.of(".catalog-loader");
+    String logGroup = null;
+    CloudWatchLogsClient cloudWatch = null;
     CuratedSource source;
     CatalogApiClient client;
     try {
@@ -119,6 +128,7 @@ public final class CatalogLoader {
           case "--workers" -> workers = number(args, ++i, 32);
           case "--max-attempts" -> maxAttempts = number(args, ++i, 10);
           case "--state-dir" -> stateDir = Path.of(value(args, ++i));
+          case "--log-group" -> logGroup = value(args, ++i);
           default -> {
             if (from != null || args[i].startsWith("--")) {
               throw new IllegalArgumentException("unexpected argument: " + args[i]);
@@ -141,14 +151,25 @@ public final class CatalogLoader {
         throw new IllegalArgumentException("no such file or folder: " + from);
       }
       client = new CatalogApiClient(api, maxAttempts, Duration.ofSeconds(1), stop);
+      if (logGroup != null) {
+        cloudWatch =
+            CloudWatchLogsClient.builder()
+                .httpClientBuilder(UrlConnectionHttpClient.builder())
+                // Short, because it is waited for when the loader is asked to stop
+                .overrideConfiguration(c -> c.apiCallTimeout(Duration.ofSeconds(10)))
+                .build();
+      }
     } catch (IllegalArgumentException e) {
       System.err.println(e.getMessage() + "\n" + USAGE);
       return 2;
     } catch (SdkException e) { // for example, no AWS region is set
-      System.err.println("S3: " + e.getMessage());
+      System.err.println("AWS: " + e.getMessage());
       return 2;
     }
-    return new CatalogLoader(source, client, api, batchSize, workers, stateDir, stop).load() ? 0 : 1;
+    EventLog log = new EventLog(stateDir, cloudWatch, logGroup);
+    boolean done =
+        new CatalogLoader(source, client, api, batchSize, workers, stateDir, stop, log).load();
+    return done ? 0 : 1;
   }
 
   /** Returns false if any file is unfinished. */
@@ -180,6 +201,8 @@ public final class CatalogLoader {
           allDone = false;
           if (++failedInARow == MAX_FAILED_IN_A_ROW) {
             System.err.println("Stopping: " + failedInARow + " files failed in a row.");
+            log.write("ERROR", "loader_gave_up", Map.of("failedFiles", failedInARow));
+            log.send();
             return false;
           }
         }
@@ -187,6 +210,9 @@ public final class CatalogLoader {
       return allDone;
     } catch (SdkException e) {
       System.err.println("S3: " + e.getMessage());
+      log.write(
+          "ERROR", "source_unreadable", Map.of("reason", "" + e.getMessage(), "ImportFailures", 1));
+      log.send();
       return false;
     }
   }
@@ -197,6 +223,11 @@ public final class CatalogLoader {
       System.out.println(item.name() + ": already imported");
       return true;
     }
+    long start = System.nanoTime();
+    int importedBefore = state.imported;
+    int rejectedBefore = state.rejected;
+    int linesBefore = state.linesDone;
+    EventLog.Import events = null;
     System.out.println(
         item.name() + (state.linesDone > 0 ? ": continuing after line " + state.linesDone : ""));
     state.status = Status.RUNNING;
@@ -206,7 +237,16 @@ public final class CatalogLoader {
       CuratedSource.Content content = item.content().read();
       List<String> lines = new String(content.bytes(), StandardCharsets.UTF_8).lines().toList();
       Map<String, Integer> lastLines = lastLines(lines);
-      importLines(lines, lastLines, content.deliveredAt(), state);
+      state.correlationId = content.correlationId();
+      events = events(state);
+      events.write(
+          "INFO",
+          "import_started",
+          Map.of(
+              "lines", lines.size(),
+              "afterLine", linesBefore,
+              "deliveredAt", content.deliveredAt().toString()));
+      importLines(lines, lastLines, content.deliveredAt(), state, events);
       state.status = Status.COMPLETED;
     } catch (IOException | SdkException | DateTimeParseException e) {
       state.status = Status.FAILED;
@@ -214,6 +254,28 @@ public final class CatalogLoader {
       System.err.println("  stopped after line " + state.linesDone + ": " + e.getMessage());
     }
     state.save(stateDir);
+    events = events == null ? events(state) : events; // the file could not be read
+    // A person or a deployment may stop the loader. That is not a failure.
+    boolean stopped = state.status == Status.FAILED && stop.getCount() == 0;
+    boolean failed = state.status == Status.FAILED && !stopped;
+    long millis = Math.max(1, (System.nanoTime() - start) / 1_000_000);
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("outcome", stopped ? "STOPPED" : state.status.toString());
+    result.put("reason", state.error);
+    result.put("linesDone", state.linesDone);
+    result.put("imported", state.imported);
+    result.put("duplicates", state.duplicates);
+    result.put("outdated", state.outdated);
+    result.put("rejected", state.rejected);
+    result.put("recordsPerSecond", (state.linesDone - linesBefore) * 1000L / millis);
+    // These become metrics, so they only count this run: an import may take several.
+    result.put("RecordsImported", state.imported - importedBefore);
+    result.put("RecordsRefused", state.rejected - rejectedBefore);
+    result.put("ImportFailures", failed ? 1 : 0);
+    result.put("BatchRetries", events.retries().sum());
+    result.put("ImportDuration", millis);
+    events.write(failed ? "ERROR" : stopped ? "WARN" : "INFO", "import_finished", result);
+    log.send();
     System.out.printf(
         "  %s: %d imported, %d duplicates skipped, %d outdated, %d rejected%s%n",
         state.status,
@@ -225,6 +287,11 @@ public final class CatalogLoader {
             ? " (see " + ImportState.file(stateDir, state.source, api) + ")"
             : "");
     return state.status == Status.COMPLETED;
+  }
+
+  private EventLog.Import events(ImportState state) {
+    return new EventLog.Import(
+        log, state.correlationId, state.importId, state.source, new LongAdder());
   }
 
   /**
@@ -248,7 +315,11 @@ public final class CatalogLoader {
    * {@code linesDone} is always finished, whichever batch fails.
    */
   private void importLines(
-      List<String> lines, Map<String, Integer> lastLines, Instant deliveredAt, ImportState state)
+      List<String> lines,
+      Map<String, Integer> lastLines,
+      Instant deliveredAt,
+      ImportState state,
+      EventLog.Import events)
       throws IOException, InterruptedException {
     Deque<Future<Batch>> sent = new ArrayDeque<>();
     int next = state.linesDone;
@@ -259,7 +330,7 @@ public final class CatalogLoader {
           int start = next;
           next = Math.min(start + batchSize, lines.size());
           int end = next;
-          sent.add(threads.submit(() -> sendBatch(lines, start, end, lastLines, deliveredAt)));
+          sent.add(threads.submit(() -> sendBatch(lines, start, end, lastLines, deliveredAt, events)));
         }
         if (sent.isEmpty()) {
           break;
@@ -286,7 +357,12 @@ public final class CatalogLoader {
       List<Rejection> rejections) {}
 
   private Batch sendBatch(
-      List<String> lines, int start, int end, Map<String, Integer> lastLines, Instant deliveredAt)
+      List<String> lines,
+      int start,
+      int end,
+      Map<String, Integer> lastLines,
+      Instant deliveredAt,
+      EventLog.Import events)
       throws IOException, InterruptedException {
     List<ObjectNode> items = new ArrayList<>();
     List<Integer> itemLines = new ArrayList<>();
@@ -309,9 +385,19 @@ public final class CatalogLoader {
         rejections.add(new Rejection(lineNumber, null, e.getMessage()));
       }
     }
-    List<CatalogApiClient.Result> results =
-        items.isEmpty() ? List.of() : client.send(items, deliveredAt);
-    return new Batch(end, repeated, items, itemLines, results, rejections);
+    if (items.isEmpty()) {
+      return new Batch(end, repeated, items, itemLines, List.of(), rejections);
+    }
+    CatalogApiClient.Sent sent = client.send(items, deliveredAt, events, start + 1);
+    Map<String, Object> done = new LinkedHashMap<>();
+    done.put("firstLine", start + 1);
+    done.put("lastLine", end);
+    done.put("tracks", items.size());
+    done.put("attempts", sent.attempts());
+    done.put("apiMs", sent.apiMs());
+    done.put("storeMs", sent.storeMs());
+    events.write("INFO", "batch_done", done);
+    return new Batch(end, repeated, items, itemLines, sent.results(), rejections);
   }
 
   private void save(Batch batch, ImportState state) throws IOException {

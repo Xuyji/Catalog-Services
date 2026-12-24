@@ -4,8 +4,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.musicdata.catalog.service.CatalogService;
-import com.musicdata.catalog.service.ImportResult;
 import com.musicdata.catalog.service.ImportResult.Status;
+import com.musicdata.catalog.service.ImportResult;
+import io.micrometer.core.instrument.Metrics;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.NotEmpty;
@@ -14,10 +16,14 @@ import jakarta.validation.constraints.Size;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -64,26 +70,50 @@ public class TrackImportController {
   }
 
   @PostMapping
-  public Response importTracks(@Valid @RequestBody Request request) {
+  public Response importTracks(@Valid @RequestBody Request request, HttpServletResponse http) {
     if (request.deliveredAt().isAfter(Instant.now().plus(CLOCK_DIFFERENCE))) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "deliveredAt is in the future");
     }
+    long start = System.nanoTime();
+    long[] storeNanos = {0};
     List<Result> results = new ArrayList<>();
     int errors = 0;
     for (JsonNode track : request.tracks()) {
       // Each error can take as long as the database timeout. Answer before the client gives up.
       Result result =
           errors < MAX_ERRORS_IN_A_ROW
-              ? importOne(track, request.deliveredAt())
+              ? importOne(track, request.deliveredAt(), storeNanos)
               : new Result(
                   track.path("trackId").asText(null), Status.FAILED, "not tried: database errors");
       errors = result.status() == Status.FAILED ? errors + 1 : 0;
       results.add(result);
     }
+    double storeMs = storeNanos[0] / 1e6;
+    http.setHeader("Server-Timing", String.format(Locale.ROOT, "store;dur=%.1f", storeMs));
+    report(results, storeMs, (System.nanoTime() - start) / 1e6);
     return new Response(results);
   }
 
-  private Result importOne(JsonNode json, Instant deliveredAt) {
+  /** One log line per batch, and a counter per outcome. */
+  private static void report(List<Result> results, double storeMs, double totalMs) {
+    Map<Status, Long> counts = new EnumMap<>(Status.class);
+    results.forEach(r -> counts.merge(r.status(), 1L, Long::sum));
+    var line =
+        LOG.atLevel(counts.containsKey(Status.FAILED) ? Level.WARN : Level.INFO)
+            .addKeyValue("event", "batch_stored")
+            .addKeyValue("tracks", results.size())
+            .addKeyValue("storeMs", Math.round(storeMs))
+            .addKeyValue("durationMs", Math.round(totalMs));
+    for (Status status : Status.values()) {
+      long count = counts.getOrDefault(status, 0L);
+      line = line.addKeyValue(status.name().toLowerCase(Locale.ROOT), count);
+      Metrics.counter("catalog.import.tracks", "status", status.name()).increment(count);
+    }
+    line.log("batch of {} tracks", results.size());
+  }
+
+  /** @param storeNanos the time spent in the catalog, nearly all of it Cassandra, is added here */
+  private Result importOne(JsonNode json, Instant deliveredAt, long[] storeNanos) {
     String trackId = json.path("trackId").asText(null);
     TrackImport item;
     try {
@@ -102,6 +132,7 @@ public class TrackImportController {
     if (!problems.isEmpty()) {
       return new Result(trackId, Status.INVALID, problems);
     }
+    long start = System.nanoTime();
     try {
       ImportResult result =
           catalog.importTrack(
@@ -110,6 +141,8 @@ public class TrackImportController {
     } catch (DataAccessException e) {
       LOG.warn("import of track {} failed", trackId, e);
       return new Result(trackId, Status.FAILED, "database error");
+    } finally {
+      storeNanos[0] += System.nanoTime() - start;
     }
   }
 }

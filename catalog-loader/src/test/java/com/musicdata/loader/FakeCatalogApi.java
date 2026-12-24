@@ -19,6 +19,8 @@ final class FakeCatalogApi implements AutoCloseable {
   final Map<String, JsonNode> stored = new ConcurrentHashMap<>();
   private final Map<String, Instant> times = new ConcurrentHashMap<>();
   final List<Integer> batchSizes = new CopyOnWriteArrayList<>();
+  /** Correlation id and import id of each request. */
+  final List<String> ids = new CopyOnWriteArrayList<>();
   /** Status of one track, by id. */
   Function<String, String> outcome = id -> "IMPORTED";
   /** HTTP status of the next request. */
@@ -37,6 +39,8 @@ final class FakeCatalogApi implements AutoCloseable {
           JsonNode tracks = body.path("tracks");
           Instant deliveredAt = Instant.parse(body.path("deliveredAt").asText());
           batchSizes.add(tracks.size());
+          var headers = exchange.getRequestHeaders();
+          ids.add(headers.getFirst("X-Correlation-Id") + " " + headers.getFirst("X-Import-Id"));
           int status = httpStatus.apply(batchSizes.size());
           var answer = CuratedTrack.MAPPER.createObjectNode();
           var results = answer.putArray("results");

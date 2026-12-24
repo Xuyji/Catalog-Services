@@ -3,6 +3,7 @@ package com.musicdata.loader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.DigestInputStream;
@@ -13,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Stream;
 import software.amazon.awssdk.services.s3.S3Client;
 
@@ -23,8 +25,11 @@ interface CuratedSource {
     Content read() throws IOException;
   }
 
-  /** {@code deliveredAt} decides which of two files with the same track is newer. */
-  record Content(byte[] bytes, Instant deliveredAt) {}
+  /**
+   * @param deliveredAt decides which of two files with the same track is newer
+   * @param correlationId the ingestion function's id for this version of the file
+   */
+  record Content(byte[] bytes, Instant deliveredAt, String correlationId) {}
 
   /** {@code version} changes whenever the file is written again. */
   record Item(String name, String version, Instant modified, Reader content) {}
@@ -61,10 +66,13 @@ interface CuratedSource {
                           var response =
                               s3.getObjectAsBytes(
                                   g -> g.bucket(bucket).key(o.key()).ifMatch(o.eTag()));
-                          String time = response.response().metadata().get("delivered-at");
+                          var metadata = response.response().metadata();
+                          String time = metadata.get("delivered-at");
                           return new Content(
                               response.asByteArray(),
-                              time == null ? o.lastModified() : Instant.parse(time));
+                              time == null ? o.lastModified() : Instant.parse(time),
+                              metadata.getOrDefault(
+                                  "correlation-id", ownId(o.key() + o.eTag() + o.lastModified())));
                         }))
             .sorted(OLDEST_FIRST)
             .toList();
@@ -76,17 +84,24 @@ interface CuratedSource {
       try (Stream<Path> files = Files.walk(path)) {
         for (Path file : (Iterable<Path>) files.filter(Files::isRegularFile)::iterator) {
           Instant modified = Files.getLastModifiedTime(file).toInstant();
+          String name = file.toRealPath().toString();
+          String version = sha256(file) + " " + modified;
           items.add(
               new Item(
-                  file.toRealPath().toString(),
-                  sha256(file) + " " + modified,
+                  name,
+                  version,
                   modified,
-                  () -> new Content(Files.readAllBytes(file), modified)));
+                  () -> new Content(Files.readAllBytes(file), modified, ownId(name + version))));
         }
       }
       items.sort(OLDEST_FIRST);
       return items;
     };
+  }
+
+  /** For files that did not come from the ingestion function. */
+  private static String ownId(String version) {
+    return UUID.nameUUIDFromBytes(version.getBytes(StandardCharsets.UTF_8)).toString();
   }
 
   private static String sha256(Path file) throws IOException {

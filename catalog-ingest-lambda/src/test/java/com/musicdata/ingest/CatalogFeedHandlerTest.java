@@ -3,6 +3,7 @@ package com.musicdata.ingest;
 import static com.musicdata.ingest.LambdaTestSupport.created;
 import static com.musicdata.ingest.LambdaTestSupport.track;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -245,6 +246,28 @@ class CatalogFeedHandlerTest {
   // Logs and metrics
 
   @Test
+  void oneIdFollowsAFileVersionThroughRepeatsAndIntoTheCuratedFile() {
+    upload(IN, track("USRC17607839", "Song") + "\n{not json");
+    s3.failOnce = CURATED;
+    assertThrows(RuntimeException.class, () -> notify(IN, "01"));
+    String id = lastLog().get("correlationId").asText();
+    notify(IN, "01"); // Lambda's retry
+    assertEquals(id, lastLog().get("correlationId").asText());
+    assertEquals(id, s3.objects.get(CURATED).metadata().get("correlation-id"));
+    assertEquals(
+        id, s3.objects.get(CatalogFeedHandler.quarantineKey(IN)).metadata().get("correlation-id"));
+    assertEquals(
+        s3.objects.get(CURATED).metadata().get("delivered-at"),
+        lastLog().get("deliveredAt").asText());
+    notify(IN, "01"); // S3 sends the event again
+    assertEquals("DUPLICATE", lastLog().get("outcome").asText());
+    assertEquals(id, lastLog().get("correlationId").asText());
+
+    notify(IN, "02"); // the file is delivered again
+    assertNotEquals(id, lastLog().get("correlationId").asText());
+  }
+
+  @Test
   void logLineCarriesCloudWatchMetrics() {
     upload(IN, track("USRC17607839", "Song") + "\n{not json");
     notify(IN, "01");
@@ -259,7 +282,7 @@ class CatalogFeedHandlerTest {
     JsonNode directive = line.at("/_aws/CloudWatchMetrics/0");
     assertEquals("CatalogIngest", directive.get("Namespace").asText());
     assertTrue(line.get(directive.at("/Dimensions/0/0").asText()).isTextual());
-    assertTrue(directive.get("Metrics").size() <= 10, "CloudWatch's free tier is 10 metrics");
+    assertEquals(5, directive.get("Metrics").size(), "ten are free, and the loader has five");
     for (JsonNode metric : directive.get("Metrics")) {
       assertTrue(line.path(metric.get("Name").asText()).isNumber(), metric.toString());
     }

@@ -24,6 +24,10 @@ final class ImportState {
   public String source;
   public String api;
   public String version;
+  /** In the logs of every service. The first is for this version of the file, wherever it goes. */
+  public String correlationId;
+  /** The second is for this import of it, however often it is continued. */
+  public String importId = UUID.randomUUID().toString();
   public Status status = Status.RUNNING;
   /** Lines finished. A restarted import continues after this one. */
   public int linesDone;

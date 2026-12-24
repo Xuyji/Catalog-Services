@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.musicdata.loader.ImportState.Status;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,6 +12,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -163,7 +165,7 @@ class CatalogLoaderTest {
     var client = new CatalogApiClient(api.url(), 5, Duration.ofHours(1), stop);
     assertFalse(
         new CatalogLoader(
-                CuratedSource.local(files), client, api.url(), 10, workers, temp.resolve("state"), stop)
+                CuratedSource.local(files), client, api.url(), 10, workers, temp.resolve("state"), stop, log())
             .load());
     assertTrue(state(file).error.contains("asked to stop"), state(file).error);
   }
@@ -252,6 +254,58 @@ class CatalogLoaderTest {
   }
 
   @Test
+  void theLogTellsTheStoryOfAnImport() throws Exception {
+    Path file = write("a.jsonl", 1, tracks(1, 6) + "\n{bad");
+    api.httpStatus = request -> request <= 2 ? 200 : 503;
+    assertFalse(load(2));
+    api.httpStatus = request -> 200;
+    assertTrue(load(2));
+
+    ImportState state = state(file);
+    List<JsonNode> starts = events("import_started");
+    assertEquals(List.of(0, 4), starts.stream().map(e -> e.get("afterLine").asInt()).toList());
+    assertEquals("1970-01-02T00:00:00Z", starts.get(0).get("deliveredAt").asText());
+    assertEquals(3, events("batch_done").size());
+    JsonNode retry = events("batch_retry").get(0);
+    assertEquals(5, retry.get("firstLine").asInt());
+    assertEquals("HTTP 503", retry.get("reason").asText());
+
+    List<JsonNode> ends = events("import_finished");
+    assertEquals(List.of("FAILED", "COMPLETED"), ends.stream().map(e -> e.get("outcome").asText()).toList());
+    assertEquals(6, ends.get(1).get("imported").asInt(), "of the whole import");
+    // The metrics add up over the runs of one import.
+    for (var expected :
+        Map.of("RecordsImported", 6, "RecordsRefused", 1, "ImportFailures", 1, "BatchRetries", 1)
+            .entrySet()) {
+      int sum = ends.stream().mapToInt(e -> e.get(expected.getKey()).asInt()).sum();
+      assertEquals(expected.getValue(), sum, expected.getKey());
+    }
+
+    // Both ids are on every line, and the API got them.
+    for (String name : List.of("import_started", "batch_done", "batch_retry", "import_finished")) {
+      for (JsonNode event : events(name)) {
+        assertEquals(state.correlationId, event.get("correlationId").asText());
+        assertEquals(state.importId, event.get("importId").asText());
+      }
+    }
+    assertEquals(Set.of(state.correlationId + " " + state.importId), Set.copyOf(api.ids));
+  }
+
+  @Test
+  void beingStoppedIsNotAFailure() throws Exception {
+    write("a.jsonl", 1, tracks(1, 6));
+    api.httpStatus =
+        request -> {
+          stop.countDown();
+          return 200;
+        };
+    assertFalse(load(2));
+    JsonNode end = events("import_finished").get(0);
+    assertEquals("STOPPED", end.get("outcome").asText());
+    assertEquals(0, end.get("ImportFailures").asInt());
+  }
+
+  @Test
   void aSecondCatalogGetsItsOwnImport() throws Exception {
     write("a.jsonl", 1, tracks(1, 2));
     load(10);
@@ -295,8 +349,23 @@ class CatalogLoaderTest {
   private boolean load(int batchSize, String url) throws Exception {
     CatalogApiClient client = new CatalogApiClient(url, 2, Duration.ofMillis(1), stop);
     return new CatalogLoader(
-            CuratedSource.local(files), client, url, batchSize, workers, temp.resolve("state"), stop)
+            CuratedSource.local(files), client, url, batchSize, workers, temp.resolve("state"), stop, log())
         .load();
+  }
+
+  private EventLog log() throws IOException {
+    return new EventLog(Files.createDirectories(temp.resolve("state")), null, null);
+  }
+
+  private List<JsonNode> events(String event) throws IOException {
+    List<JsonNode> found = new ArrayList<>();
+    for (String line : Files.readAllLines(temp.resolve("state/events.jsonl"))) {
+      JsonNode json = CuratedTrack.MAPPER.readTree(line);
+      if (json.path("event").asText().equals(event)) {
+        found.add(json);
+      }
+    }
+    return found;
   }
 
   private ImportState state(Path file) throws IOException {

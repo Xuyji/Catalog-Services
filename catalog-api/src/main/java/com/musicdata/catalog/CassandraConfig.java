@@ -1,13 +1,19 @@
 package com.musicdata.catalog;
 
 import com.datastax.oss.driver.api.core.config.DefaultDriverOption;
+import org.springframework.boot.autoconfigure.cassandra.CqlSessionBuilderCustomizer;
 import org.springframework.boot.autoconfigure.cassandra.DriverConfigLoaderBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Driver settings that have no {@code spring.cassandra} property. */
+/** Driver settings and measurements that have no {@code spring.cassandra} property. */
 @Configuration
 public class CassandraConfig {
+
+  @Bean
+  CqlSessionBuilderCustomizer cassandraMetrics() {
+    return builder -> builder.addRequestTracker(new CassandraMetrics());
+  }
 
   /**
    * Lets the driver try another node when one fails. Safe for every statement here: writes carry their
