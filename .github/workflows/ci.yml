@@ -239,7 +239,8 @@ jobs:
           delivered=$(field deliveredAt < one.txt | sort -u)
           written=$(docker compose exec -T cassandra cqlsh -e "SELECT WRITETIME(title) FROM music_catalog.tracks WHERE track_id = 't-usrc17607839'" | grep -oE '[0-9]{16}')
           echo "delivered $delivered, written $written"
-          test "$(date -u -d "$delivered" +%s%6N)" = "$written"
+          expected="$(date -u -d "@${written:0:10}" +%FT%T).${written:10:3}Z"
+          test "${expected/.000Z/Z} ${written:13}" = "$delivered 000"
 
           echo "== the interrupted import: one import, continued several times"
           trace incoming/labelB/large.jsonl > large.txt
