@@ -23,7 +23,7 @@ flowchart LR
 ```
 
 > **Status:** a portfolio project. Unit tests run in CI, and CI also starts the two APIs with Cassandra and
-> calls them. The Lambda is tested against an in-memory bucket only. Nothing is deployed to AWS or Kubernetes.
+> calls them. The Lambda is tested locally only, against simulated S3. Nothing is deployed to AWS or Kubernetes.
 
 ## Services
 
@@ -68,9 +68,40 @@ Triggered when a file lands under `s3://<bucket>/incoming/`. It:
   `quarantine/`
 
 Output keys keep the full path under `incoming/`, so a file delivered twice overwrites its own output
-and two labels can use the same file name. The SAM template in
-[`catalog-ingest-lambda/template.yaml`](catalog-ingest-lambda/template.yaml) describes the deployment,
-with SnapStart turned on to cut Java cold starts.
+and two labels can use the same file name.
+
+**Input:** JSON Lines in UTF-8, one track per line, at most 20 MB per file.
+
+| Field | Rule |
+|---|---|
+| `isrc` | Required text. Hyphens and lower case are accepted |
+| `title` | Required text, up to 500 characters |
+| `artist_name` | Required text |
+| `duration_ms` | Required whole number, from 1 to 7,200,000 |
+| `release_date` | Required, `YYYY-MM-DD` |
+| `genres` | Optional list of text, up to 20 |
+| `explicit` | Optional `true` or `false` |
+
+**What happens when something goes wrong**
+
+| Case | Result |
+|---|---|
+| A bad line | Goes to `quarantine/` with its line number and reason. The rest of the file is processed |
+| A file over 20 MB, or with more than 10,000 bad lines | The whole file is refused, with the reason in `quarantine/` as line 0. An earlier good result is kept |
+| A corrected file | Replaces the curated output and empties the old quarantine file |
+| The same event twice, or an old event arriving late | Skipped. Each output stores the S3 sequencer of the event that produced it |
+| Two runs on one file at the same moment | Conditional writes let one win. Lambda retries the other |
+| S3 or permission errors | Retried twice by Lambda, then the event goes to an SQS queue for 14 days |
+
+**Infrastructure** ([`template.yaml`](catalog-ingest-lambda/template.yaml), AWS SAM): a private, encrypted bucket that
+refuses plain HTTP; a function that can read `incoming/`, read and write `curated/` and `quarantine/`, and
+list the bucket; the failure queue; 14-day logs; and two alarms, which show in the console and notify nobody.
+It cannot trigger itself: the trigger covers only `incoming/`, where the function has no write permission.
+
+**Logs and metrics:** one JSON line per file with the outcome, counts, size, duration and any error. CloudWatch
+reads seven metrics from the same line (namespace `CatalogIngest`).
+
+Curated files have an artist name but no artist id, which `catalog-api` needs, so nothing loads them into it yet.
 
 ## Run locally
 
@@ -93,7 +124,8 @@ before use.
 
 ```bash
 kubectl apply -k k8s/                                   # APIs: Deployment + Service + HPA
-cd catalog-ingest-lambda && sam deploy --guided         # Lambda + S3 trigger
+cd catalog-ingest-lambda                                # Lambda, bucket, trigger, queue and alarms
+sam deploy --parameter-overrides BucketName=<a globally unique name>   # after ./gradlew build
 ```
 
 ## Tests
@@ -101,6 +133,16 @@ cd catalog-ingest-lambda && sam deploy --guided         # Lambda + S3 trigger
 ```
 charts-api             7 tests  ranking + tie-breaks, cache hit behaviour, input validation (400s), date math, config file loads
 catalog-api            5 tests  MockMvc: 200/404 ProblemDetail, validation rejects bad ISRC, bounded limits
-catalog-ingest-lambda  7 tests  ISRC normalization, last-wins dedupe, quarantine reasons, output keys per
-                                label and on redelivery
+catalog-ingest-lambda  48 tests  see below
 ```
+
+| `catalog-ingest-lambda` tests | What is real | What is simulated |
+|---|---|---|
+| `CatalogFeedProcessorTest` | Validation and normalization | Nothing: no AWS involved |
+| `CatalogFeedHandlerTest` | The handler: duplicates, late events, races, failures, limits, logs | S3 is an in-memory map |
+| `LambdaEventTest` | AWS's own library for reading events and writing results | Lambda itself |
+| `S3IntegrationTest` | The AWS SDK client over HTTP | The server is S3Mock on this machine, not AWS |
+| `TemplateTest` | `template.yaml`: private bucket, permissions, trigger, retries | Not deployed. CI also runs `sam validate --lint` |
+
+**Only a real deployment can check** the S3 trigger, IAM permissions, Lambda's retries and failure queue, SnapStart, and
+whether CloudWatch receives the logs, metrics and alarms. None of that has been done yet.

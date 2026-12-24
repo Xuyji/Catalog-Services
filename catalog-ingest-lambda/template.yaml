@@ -1,4 +1,5 @@
-# AWS SAM template. Deploy with:  ./gradlew build && sam deploy --guided
+# AWS SAM template. From the repository root:
+#   ./gradlew build && cd catalog-ingest-lambda && sam deploy --parameter-overrides BucketName=<name>
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: Validates and normalizes label catalog deliveries dropped into S3.
@@ -6,13 +7,55 @@ Description: Validates and normalizes label catalog deliveries dropped into S3.
 Parameters:
   BucketName:
     Type: String
-    Description: Bucket that receives label deliveries under incoming/
+    Description: Bucket to create (globally unique). Label deliveries go under incoming/
 
 Resources:
   CatalogBucket:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Ref BucketName
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256   # S3-managed key: no KMS charge
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  CatalogBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref CatalogBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyUnencryptedTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !Sub arn:${AWS::Partition}:s3:::${BucketName}
+              - !Sub arn:${AWS::Partition}:s3:::${BucketName}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # Events that still fail after every retry. The message holds the original event and the error.
+  FailedDeliveries:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600   # 14 days, the maximum
+      SqsManagedSseEnabled: true
+
+  IngestLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
 
   CatalogIngestFunction:
     Type: AWS::Serverless::Function
@@ -25,9 +68,36 @@ Resources:
       SnapStart:
         ApplyOn: PublishedVersions   # cuts Java cold starts
       AutoPublishAlias: live
+      LoggingConfig:
+        LogGroup: !Ref IngestLogs
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        MaximumEventAgeInSeconds: 3600
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt FailedDeliveries.Arn
+      # The ARNs use the name parameter, not the bucket: the bucket's trigger already depends on the
+      # function, so a reference back would be circular.
       Policies:
-        - S3CrudPolicy:
-            BucketName: !Ref BucketName
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: ReadDeliveries
+              Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub arn:${AWS::Partition}:s3:::${BucketName}/incoming/*
+            - Sid: WriteResults   # GetObject: conditional writes compare the existing object
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+              Resource:
+                - !Sub arn:${AWS::Partition}:s3:::${BucketName}/curated/*
+                - !Sub arn:${AWS::Partition}:s3:::${BucketName}/quarantine/*
+            - Sid: TellMissingFromForbidden   # without it S3 answers 403, not 404, for a missing key
+              Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub arn:${AWS::Partition}:s3:::${BucketName}
       Events:
         Delivery:
           Type: S3
@@ -39,3 +109,45 @@ Resources:
                 Rules:
                   - Name: prefix
                     Value: incoming/
+
+  FunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The ingest function threw an error in the last 5 minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CatalogIngestFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  FailedDeliveriesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A delivery failed every retry and is waiting in the failure queue.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt FailedDeliveries.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  Bucket:
+    Value: !Ref CatalogBucket
+  FunctionName:
+    Value: !Ref CatalogIngestFunction
+  LogGroup:
+    Value: !Ref IngestLogs
+  FailureQueueUrl:
+    Value: !Ref FailedDeliveries

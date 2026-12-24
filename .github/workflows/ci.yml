@@ -14,6 +14,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and test
         run: ./gradlew build
+      - name: Check the SAM template (no AWS account involved)
+        run: sam validate --lint --region us-east-1
+        working-directory: catalog-ingest-lambda
       - name: Build images
         run: |
           docker build -t charts-api:${{ github.sha }} charts-api
