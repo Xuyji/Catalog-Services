@@ -10,7 +10,8 @@ database statements and makes fewer requests per track.
 | Machine busy | 32% | 89% | The time was spent waiting |
 
 - **The largest import**, 1,000,000 tracks, took 7 minutes (2,376 per second).
-- **No record was lost** in 57 imports with 2,019,000 records, 9 of them with a crash or an outage.
+- **No record failed** in 57 imports with 2,019,000 records, 9 of them with a crash or an outage. This counts the tracks that the API
+  confirmed as stored. The benchmark does not read them back. The [pipeline test](../e2e/run.sh) does, with 5,000 tracks.
 - **Single reads became slower:** `GET /v1/tracks/{id}` by 6% to 31%. [Details](#single-requests).
 - **The limit is now Cassandra**, which uses most of the machine's processors.
 
@@ -91,7 +92,7 @@ transaction that claims the ISRC. The 1,000,000 tracks wrote 7.5 GB to disk, alm
 
 ### Failures and recovery
 
-20,000 records, 3 runs each. The loader recovered by itself every time, and no record was lost.
+20,000 records, 3 runs each. The loader continued every time, and every record was confirmed as stored.
 
 | During the import | Outage | First batch stored after it ended | Records per second, outage included | Sent again |
 |---|---|---|---|---|
