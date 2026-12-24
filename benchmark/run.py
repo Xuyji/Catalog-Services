@@ -327,7 +327,7 @@ def environment(plan):
     return {
         "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "cpu": cpu and cpu[1], "logical_cpus": os.cpu_count(),
         "memory_gb": round(int(memory[1]) / 1e6, 1), "os": platform.platform(),
-        "disk": sh("df", "-hT", "--output=source,fstype,size", "/").splitlines()[-1],
+        "disk": sh("df", "-h", "--output=source,fstype,size", "/").splitlines()[-1],
         "java": subprocess.run(["java", "-version"], capture_output=True, text=True).stderr.splitlines(),
         "docker": sh("docker", "--version"), "cassandra": nodetool("version"),
         "cassandra_image": sh("docker", "inspect", "-f", "{{.Image}}", CASSANDRA),

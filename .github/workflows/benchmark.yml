@@ -1,5 +1,5 @@
 # Measures performance on a GitHub machine. Takes a while, so it only runs when asked to:
-# by hand, or when a plan changes on the "benchmark" branch.
+# by hand, or when benchmark/ changes on the "benchmark" branch.
 name: Benchmark
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
       plan: { description: "Plan in benchmark/plans", default: baseline }
   push:
     branches: [benchmark]
-    paths: ["benchmark/plans/**"]
+    paths: ["benchmark/**"]
 
 permissions:
   contents: read
@@ -28,6 +28,7 @@ jobs:
           set -o pipefail
           plan='${{ inputs.plan }}'
           [ -n "$plan" ] || plan=$(basename "$(git diff --name-only --diff-filter=d HEAD~1 -- benchmark/plans | head -1)" .json)
+          [ "$plan" != .json ] && [ -n "$plan" ] || plan=baseline
           echo "Plan: $plan"
           python3 benchmark/run.py "benchmark/plans/$plan.json" "out/$plan" 2>&1 | tee run.log
       - if: always()
