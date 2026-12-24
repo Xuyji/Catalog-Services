@@ -5,9 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.musicdata.ingest.CatalogFeedProcessor.NormalizedTrack;
 import com.musicdata.ingest.CatalogFeedProcessor.Rejected;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -54,6 +57,18 @@ class CatalogFeedProcessorTest {
     assertTrue(rejected.get(2).reason().startsWith("duration_ms out of range"));
     assertTrue(rejected.get(3).reason().startsWith("invalid release_date"));
     assertTrue(rejected.get(4).reason().startsWith("malformed JSON"));
+  }
+
+  /** The loader is tested with the same file. */
+  @Test
+  void curatedLinesAreAsAgreedWithTheLoader() throws IOException {
+    String agreed = Files.readString(Path.of("../contracts/curated-tracks.jsonl"));
+    String source = "incoming/labelA/tracks.jsonl";
+    try (var in = getClass().getResourceAsStream("/label-delivery.jsonl")) {
+      var delivery =
+          new CatalogFeedProcessor().process(new InputStreamReader(in, StandardCharsets.UTF_8), source);
+      assertEquals(agreed.strip(), CatalogFeedHandler.toJsonLines(delivery.valid()));
+    }
   }
 
   @Test

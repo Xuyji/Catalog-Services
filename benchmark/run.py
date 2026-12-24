@@ -403,8 +403,9 @@ def build(name, version):
     if version.get("ref"):
         source = Path("/tmp/benchmark-source-" + name)
         if not source.exists():
-            sh("git", "fetch", "-q", "--depth", "1", "origin", version["ref"])
-            sh("git", "worktree", "add", "-f", "--detach", str(source), version["ref"])
+            ref = os.path.expandvars(version["ref"])
+            sh("git", "fetch", "-q", "--depth", "1", "origin", ref)
+            sh("git", "worktree", "add", "-f", "--detach", str(source), ref)
     sh("./gradlew", "-q", ":catalog-api:bootJar", ":catalog-loader:installDist", ":catalog-ingest-lambda:build",
        "-x", "test", cwd=source)
     version["api"] = str(source / "catalog-api/build/libs/catalog-api-1.0.0.jar")
@@ -444,7 +445,8 @@ def main():
         requests_out = csv.writer(raw)
         requests_out.writerow(["run", "start_ms", "status", "duration_us"])
         for repeat in range(1, plan["repeats"] + 1):
-            for name, version in plan["versions"].items():
+            # Each version goes first as often as the other, in case the machine changes over time.
+            for name, version in list(plan["versions"].items())[::1 if repeat % 2 else -1]:
                 api = Api(version, work)
                 todo = [r for r in plan["runs"] if name in r.get("versions", plan["versions"]) and repeat <= r.get("repeats", 99)]
                 rnd.shuffle(todo)  # so that a slow moment does not always hit the same setting

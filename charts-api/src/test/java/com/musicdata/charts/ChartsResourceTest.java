@@ -2,15 +2,22 @@ package com.musicdata.charts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.musicdata.charts.api.DailyChartEntry;
 import com.musicdata.charts.api.DailyTrackStat;
 import com.musicdata.charts.api.TrendingChart;
 import com.musicdata.charts.core.TrendingService;
 import com.musicdata.charts.db.ChartRepository;
 import com.musicdata.charts.db.WindowCount;
+import io.dropwizard.core.setup.Bootstrap;
 import io.dropwizard.testing.junit5.DropwizardExtensionsSupport;
 import io.dropwizard.testing.junit5.ResourceExtension;
 import com.musicdata.charts.resources.ChartsResource;
+import jakarta.ws.rs.client.WebTarget;
+import jakarta.ws.rs.core.Response;
+import java.io.File;
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -20,6 +27,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 @ExtendWith(DropwizardExtensionsSupport.class)
 class ChartsResourceTest {
@@ -63,7 +72,37 @@ class ChartsResourceTest {
   private static final TrendingService SERVICE = new TrendingService(REPO, CLOCK, new TrendingConfig());
 
   private static final ResourceExtension RESOURCES =
-      ResourceExtension.builder().addResource(new ChartsResource(SERVICE, REPO, CLOCK)).build();
+      ResourceExtension.builder()
+          .setMapper(mapperOfTheApplication())
+          .addResource(new ChartsResource(SERVICE, REPO, CLOCK))
+          .build();
+
+  private static ObjectMapper mapperOfTheApplication() {
+    ChartsApplication application = new ChartsApplication();
+    Bootstrap<ChartsConfiguration> bootstrap = new Bootstrap<>(application);
+    application.initialize(bootstrap);
+    return bootstrap.getObjectMapper();
+  }
+
+  static File[] contracts() {
+    return new File("../contracts/charts-api").listFiles();
+  }
+
+  @ParameterizedTest
+  @MethodSource("contracts")
+  void theAnswerIsAsAgreed(File file) throws IOException {
+    ObjectMapper mapper = new ObjectMapper();
+    JsonNode contract = mapper.readTree(file);
+    String[] path = contract.at("/request/path").asText().split("\\?");
+    WebTarget target = RESOURCES.target(path[0]);
+    if (path.length > 1) {
+      String[] parameter = path[1].split("=");
+      target = target.queryParam(parameter[0], parameter[1]);
+    }
+    Response answer = target.request().get();
+    assertEquals(contract.at("/response/status").asInt(), answer.getStatus());
+    assertEquals(contract.at("/response/body"), mapper.readTree(answer.readEntity(String.class)));
+  }
 
   @Test
   void trendingRanksByStreamsThenListenersAndAppliesLimit() {

@@ -1,0 +1,13 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/charts/trending/USA"
+  },
+  "response": {
+    "status": 400,
+    "body": {
+      "code": 400,
+      "message": "country must be an ISO 3166-1 alpha-2 code"
+    }
+  }
+}

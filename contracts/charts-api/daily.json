@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/charts/daily/US/2026-10-12"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "rank": 1,
+        "trackId": "t9",
+        "artistId": "a1",
+        "streams": 12345
+      }
+    ]
+  }
+}

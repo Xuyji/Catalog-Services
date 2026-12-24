@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.List;
@@ -243,6 +244,52 @@ class CatalogLoaderTest {
     api.httpStatus = request -> 404;
     assertFalse(load(10));
     assertEquals(1, api.batchSizes.size());
+  }
+
+  /** The function and catalog-api are tested with the same two files. */
+  @Test
+  void speaksWithTheApiAsAgreed() throws Exception {
+    Path contracts = Path.of("../contracts");
+    Path file = write("a.jsonl", 1, Files.readString(contracts.resolve("curated-tracks.jsonl")));
+    Files.setLastModifiedTime(file, FileTime.from(Instant.parse("2026-11-02T10:00:00Z")));
+    JsonNode agreed =
+        CuratedTrack.MAPPER.readTree(contracts.resolve("catalog-api/import-batch.json").toFile());
+    api.reply = answer -> agreed.at("/response/body").toString();
+
+    assertTrue(load(100));
+    assertEquals(
+        agreed.at("/request/body"), CuratedTrack.MAPPER.readTree(api.lastRequest.toString()));
+    assertEquals(1, state(file).imported);
+    assertEquals(1, state(file).duplicates);
+  }
+
+  @Test
+  void aLostAnswerIsSentAgain() throws Exception {
+    Path file = write("a.jsonl", 1, tracks(1, 4));
+    // The API stored the tracks, but the connection broke before it could say so.
+    api.reply = answer -> api.batchSizes.size() == 1 ? null : answer;
+    assertTrue(load(2));
+    assertEquals(List.of(2, 2, 2), api.batchSizes);
+    assertEquals(4, api.stored.size());
+    assertEquals(4, state(file).imported);
+  }
+
+  @Test
+  void anAnswerThatCannotBeTrustedNeverCountsAsImported() throws Exception {
+    Path file = write("a.jsonl", 1, tracks(1, 4));
+    for (String bad : List.of("<html>login</html>", "{}", "{\"results\":[{\"status\":\"IMPORTED\"}]}")) {
+      api.reply = answer -> bad;
+      assertFalse(load(2), bad);
+      assertEquals(Status.FAILED, state(file).status, bad);
+      assertEquals(0, state(file).linesDone, bad);
+    }
+    api.reply = answer -> answer.replace("IMPORTED", "SOMETHING_NEW"); // a later version of the API
+    assertFalse(load(2));
+    assertEquals(0, state(file).imported);
+
+    api.reply = answer -> answer;
+    assertTrue(load(2));
+    assertEquals(4, state(file).imported);
   }
 
   @Test
