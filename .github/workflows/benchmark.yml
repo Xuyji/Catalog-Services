@@ -1,0 +1,37 @@
+# Measures performance on a GitHub machine. Takes a while, so it only runs when asked to:
+# by hand, or when a plan changes on the "benchmark" branch.
+name: Benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      plan: { description: "Plan in benchmark/plans", default: baseline }
+  push:
+    branches: [benchmark]
+    paths: ["benchmark/plans/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :catalog-api:bootJar :catalog-loader:installDist
+      - name: Run
+        run: |
+          set -o pipefail
+          plan='${{ inputs.plan }}'
+          [ -n "$plan" ] || plan=$(basename "$(git diff --name-only --diff-filter=d HEAD~1 -- benchmark/plans | head -1)" .json)
+          echo "Plan: $plan"
+          python3 benchmark/run.py "benchmark/plans/$plan.json" "out/$plan" 2>&1 | tee run.log
+      - if: always()
+        run: tail -50 /tmp/benchmark/api.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: benchmark-results, path: out }
