@@ -1,11 +1,14 @@
 package com.musicdata.catalog.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.config.DriverExecutionProfile;
 import com.datastax.oss.driver.api.core.cql.BatchStatement;
 import com.datastax.oss.driver.api.core.cql.BoundStatement;
+import com.datastax.oss.driver.api.core.cql.SimpleStatement;
 import com.datastax.oss.driver.api.core.cql.Statement;
 import com.datastax.oss.driver.api.core.metadata.Node;
 import com.datastax.oss.driver.api.core.session.Request;
@@ -16,6 +19,7 @@ import com.musicdata.catalog.model.Track;
 import com.musicdata.catalog.model.TrackByArtist;
 import com.musicdata.catalog.model.TrackByIsrc;
 import io.micrometer.core.instrument.Metrics;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -70,6 +74,24 @@ class DatabaseUseTest {
 
   @Autowired CatalogService catalog;
   @Autowired CassandraOperations cassandra;
+  @Autowired CqlSession session;
+
+  /**
+   * All requests so far. The driver answers first and records after that, on the one thread of its
+   * connection. So once a marker sent now is recorded, everything before it is too.
+   */
+  private List<Request> requests() {
+    Request marker = SimpleStatement.newInstance("SELECT key FROM system.local");
+    session.execute((Statement<?>) marker);
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          while (REQUESTS.stream().noneMatch(r -> r == marker)) {
+            Thread.sleep(1);
+          }
+        });
+    return REQUESTS.stream().filter(r -> r != marker).toList();
+  }
 
   @BeforeEach
   @AfterEach
@@ -79,6 +101,7 @@ class DatabaseUseTest {
             Track.class, TrackByArtist.class, TrackByIsrc.class, ArtistRowByTrack.class, Artist.class)) {
       cassandra.truncate(table);
     }
+    requests();
     REQUESTS.clear();
   }
 
@@ -86,7 +109,8 @@ class DatabaseUseTest {
   void aNewTrackTakesFiveRequests() {
     // Read the track, claim the ISRC, write the batch, read the result and its artist rows
     deliver(track("t1", 1, "Song"), MONDAY);
-    assertEquals(5, REQUESTS.size(), REQUESTS::toString);
+    List<Request> requests = requests();
+    assertEquals(5, requests.size(), requests::toString);
   }
 
   @Test
@@ -100,7 +124,7 @@ class DatabaseUseTest {
     catalog.tracksByArtistAfter("a1", LocalDate.parse("2026-09-01"), "t0", 10);
 
     List<Statement<?>> statements = new ArrayList<>();
-    for (Request request : REQUESTS) {
+    for (Request request : requests()) {
       if (request instanceof BatchStatement batch) {
         batch.forEach(statements::add);
       } else {
@@ -119,6 +143,7 @@ class DatabaseUseTest {
   @Test
   void everyRequestIsTimedByKind() {
     deliver(track("t1", 1, "Song"), MONDAY);
+    requests();
     for (String kind : List.of("read", "transaction", "batch")) {
       assertTrue(
           Metrics.timer("cassandra.requests", "kind", kind, "outcome", "success").count() > 0, kind);
@@ -131,7 +156,7 @@ class DatabaseUseTest {
       deliver(track("t" + n, n, "Song"), MONDAY);
     }
     List<Integer> sizes =
-        REQUESTS.stream()
+        requests().stream()
             .filter(BatchStatement.class::isInstance)
             .map(b -> ((BatchStatement) b).size())
             .toList();
