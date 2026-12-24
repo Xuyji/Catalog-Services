@@ -38,3 +38,12 @@ CREATE TABLE IF NOT EXISTS music_catalog.tracks_by_isrc (
   isrc      text PRIMARY KEY,
   track_id  text
 );
+
+-- Every tracks_by_artist row a track has been written to. When two writes to one track overlap, this
+-- is how the leftover row is found and deleted. Normally it holds one row per track.
+CREATE TABLE IF NOT EXISTS music_catalog.artist_rows_by_track (
+  track_id      text,
+  artist_id     text,
+  release_date  date,
+  PRIMARY KEY ((track_id), artist_id, release_date)
+);

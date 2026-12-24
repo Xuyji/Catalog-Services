@@ -119,14 +119,17 @@ The two sides do not have the same fields, so each one is mapped:
 | The song is already in the catalog under another id | Skipped as a duplicate. The existing entry is not changed |
 | Some tracks in a batch fail | Only those are sent again, up to 5 times with growing pauses |
 | The API stays down, or the loader is killed | Run it again. It continues after the last finished batch |
-| A file already imported | Skipped, unless its content has changed |
-| Two files contain the same track | Files load oldest first, so the newer one wins. An unfinished file blocks newer ones |
+| A file already imported | Skipped, unless it has been delivered again |
+| Two files contain the same track | The one delivered later wins, whatever order they load in |
+| One file cannot be loaded | The others still load. After three failures in a row, the loader stops |
 
 Progress is one readable JSON file per input in `.catalog-loader/`. If you empty the database, delete that folder too.
 
+**[RELIABILITY.md](RELIABILITY.md) lists the exact guarantees, how each failure was tested, and the limits.**
+
 The loader uses a new endpoint, `POST /v1/tracks/batch`, which takes up to 500 tracks and returns one result for each:
-`IMPORTED`, `DUPLICATE`, `INVALID` or `FAILED`. The existing endpoints are unchanged. A new table, `tracks_by_isrc`,
-finds duplicates, so run `cassandra/catalog-schema.cql` again before upgrading an existing database.
+`IMPORTED`, `STALE`, `DUPLICATE`, `INVALID` or `FAILED`. The existing endpoints are unchanged. Two new tables find
+duplicates and leftovers, so run `cassandra/catalog-schema.cql` again before upgrading an existing database.
 
 ## Security decisions
 
@@ -199,9 +202,8 @@ Alarms and metrics add up to $2.30 a month at list price if data arrives every h
 
 ## Tests
 
-`./gradlew build` runs all 95 tests: 49 for the function, 28 for the loader, 11 for
-`catalog-api` and 7 for `charts-api`. It needs only a
-JDK, version 17 or later.
+`./gradlew build` runs 98 tests: 50 for the function, 32 for the loader, 9 for `catalog-api` and 7 for
+`charts-api`. It needs only a JDK, version 17 or later. Ten more tests need a real Cassandra, so they run in CI.
 
 | `catalog-ingest-lambda` tests | What is real | What is simulated |
 |---|---|---|
@@ -215,9 +217,9 @@ JDK, version 17 or later.
 
 | Job | What it proves |
 |---|---|
-| Build and unit tests | All 95 tests pass on Java 17 |
-| SAM template and scripts | The template passes `sam validate --lint`, and the shell script passes ShellCheck |
-| S3 file to Cassandra, end to end | The real zip runs in AWS's own container image and cleans a file, the loader imports it, and the API returns it from Cassandra. A 5,000-track import survives killing the loader and stopping the API. S3 is S3Mock |
+| Build and unit tests | All 98 tests pass on Java 17 |
+| SAM template and scripts | The template passes `sam validate --lint`, the shell scripts pass ShellCheck, and the script that resends failed events works with a stand-in for the AWS CLI |
+| S3 file to Cassandra, end to end | The real zip runs in AWS's own container image and cleans a file, the loader imports it, and the API returns it from Cassandra. A 5,000-track import survives stopping and killing the loader, and outages of Cassandra and the API. Simultaneous writes, workers and loaders leave no duplicates. S3 is S3Mock |
 | Both APIs with Cassandra | `docker compose` starts from a clean clone, and both APIs answer |
 
 None of these use AWS. The S3 trigger, permissions, retries, failure queue, SnapStart, logs and metrics were checked
@@ -253,6 +255,7 @@ once on a [real deployment](#aws-execution-evidence).
 * **Query-driven data model.** `tracks` and `tracks_by_artist` are written together in a
   **logged batch**. If an update changes a track's partition or clustering key, the stale row is
   deleted in the same batch.
+* **Ordered writes.** The delivery time is the Cassandra write timestamp, so old data never replaces new data.
 * **Error responses.** RFC 7807 `ProblemDetail` errors.
 * **Observability.** Actuator liveness/readiness probes and Prometheus metrics.
 
@@ -277,9 +280,8 @@ curl localhost:8090/v1/artists/a00001/tracks
 - The loader has not been run against a real AWS bucket, only against S3Mock.
 - Artist ids come from names, so two artists with the same name share one, and two spellings of one artist get two.
 - A track dropped from a corrected file stays in the catalog.
-- Tracks saved before `tracks_by_isrc` existed are not checked for duplicates until they are saved again.
 - Alarms show in the AWS console and notify nobody.
-- If two versions of one file are processed at the same moment, an outdated quarantine file can remain.
+- [RELIABILITY.md](RELIABILITY.md#limits) lists the limits on consistency.
 - Each file is held in memory, which is why the limit is 20 MB.
 - The APIs have no authentication, and Cassandra runs as a single node.
 

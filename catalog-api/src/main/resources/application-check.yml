@@ -1,0 +1,4 @@
+# Runs ConsistencyCheck and exits, without a web server.
+spring:
+  main:
+    web-application-type: none

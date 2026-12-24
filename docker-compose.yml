@@ -30,6 +30,7 @@ services:
 
   catalog-api:
     build: ./catalog-api
+    stop_grace_period: 35s   # Spring waits up to 30 s for running requests
     depends_on:
       cassandra-init: { condition: service_completed_successfully }
     environment:

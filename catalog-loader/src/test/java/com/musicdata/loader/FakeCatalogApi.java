@@ -4,16 +4,19 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
-/** The batch endpoint over real HTTP, storing tracks in memory. */
+/** The batch endpoint over real HTTP. Like the real one, it keeps the newest delivery. */
 final class FakeCatalogApi implements AutoCloseable {
 
   final Map<String, JsonNode> stored = new LinkedHashMap<>();
+  private final Map<String, Instant> times = new HashMap<>();
   final List<Integer> batchSizes = new ArrayList<>();
   /** Status of one track, by id. */
   Function<String, String> outcome = id -> "IMPORTED";
@@ -27,8 +30,10 @@ final class FakeCatalogApi implements AutoCloseable {
     server.createContext(
         "/v1/tracks/batch",
         exchange -> {
-          JsonNode tracks =
-              CuratedTrack.MAPPER.readTree(exchange.getRequestBody().readAllBytes()).path("tracks");
+          JsonNode body =
+              CuratedTrack.MAPPER.readTree(exchange.getRequestBody().readAllBytes());
+          JsonNode tracks = body.path("tracks");
+          Instant deliveredAt = Instant.parse(body.path("deliveredAt").asText());
           batchSizes.add(tracks.size());
           int status = httpStatus.apply(batchSizes.size());
           var answer = CuratedTrack.MAPPER.createObjectNode();
@@ -37,15 +42,18 @@ final class FakeCatalogApi implements AutoCloseable {
             for (JsonNode track : tracks) {
               String id = track.path("trackId").asText();
               String result = outcome.apply(id);
-              if (result.equals("IMPORTED")) {
+              if (deliveredAt.isBefore(times.getOrDefault(id, Instant.MIN))) {
+                result = "STALE";
+              } else if (result.equals("IMPORTED")) {
                 stored.put(id, track);
+                times.put(id, deliveredAt);
               }
               results.addObject().put("trackId", id).put("status", result).put("detail", "why");
             }
           }
-          byte[] body = CuratedTrack.MAPPER.writeValueAsBytes(answer);
-          exchange.sendResponseHeaders(status, body.length);
-          exchange.getResponseBody().write(body);
+          byte[] reply = CuratedTrack.MAPPER.writeValueAsBytes(answer);
+          exchange.sendResponseHeaders(status, reply.length);
+          exchange.getResponseBody().write(reply);
           exchange.close();
         });
     server.start();

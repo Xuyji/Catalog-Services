@@ -12,12 +12,15 @@ import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 class CatalogLoaderTest {
@@ -25,6 +28,7 @@ class CatalogLoaderTest {
   @TempDir Path temp;
   private Path files;
   private FakeCatalogApi api;
+  private CountDownLatch stop = new CountDownLatch(1);
 
   @BeforeEach
   void setUp() throws IOException {
@@ -105,16 +109,72 @@ class CatalogLoaderTest {
   }
 
   @Test
-  void aNewerFileWaitsForAnUnfinishedOlderOne() throws Exception {
-    write("b-older.jsonl", 1, track(1, "old title"));
+  void aFailedFileDoesNotHoldUpTheOthersOrReplaceThemLater() throws Exception {
+    Path older = write("b-older.jsonl", 1, track(1, "old title"));
     write("a-newer.jsonl", 2, track(1, "new title"));
-    api.httpStatus = request -> 500;
+    api.httpStatus = request -> request <= 2 ? 500 : 200; // both tries of the older file
     assertFalse(load(10));
-    assertTrue(api.stored.isEmpty());
+    assertEquals("new title", title(1));
 
-    api.httpStatus = request -> 200;
     assertTrue(load(10));
-    assertEquals("new title", api.stored.get(id(1)).path("track").path("title").asText());
+    assertEquals("new title", title(1));
+    assertEquals(1, state(older).outdated);
+  }
+
+  @Test
+  void threeFailedFilesInARowStopTheImport() throws Exception {
+    for (int n = 1; n <= 5; n++) {
+      write(n + ".jsonl", n, track(n, "Song"));
+    }
+    api.httpStatus = request -> 503;
+    assertFalse(load(10));
+    assertEquals(6, api.batchSizes.size(), "three files, two tries each");
+  }
+
+  @Test
+  void aStopRequestFinishesTheCurrentBatch() throws Exception {
+    Path file = write("a.jsonl", 1, tracks(1, 6));
+    api.httpStatus =
+        request -> {
+          stop.countDown();
+          return 200;
+        };
+    assertFalse(load(2));
+    assertEquals(2, state(file).linesDone);
+    assertEquals(2, api.stored.size());
+
+    stop = new CountDownLatch(1);
+    api.httpStatus = request -> 200;
+    assertTrue(load(2));
+    assertEquals(List.of(2, 2, 2), api.batchSizes);
+  }
+
+  @Test
+  @Timeout(10)
+  void aStopRequestDoesNotWaitForTheNextRetry() throws Exception {
+    Path file = write("a.jsonl", 1, tracks(1, 2));
+    api.httpStatus =
+        request -> {
+          stop.countDown();
+          return 503;
+        };
+    var client = new CatalogApiClient(api.url(), 5, Duration.ofHours(1), stop);
+    assertFalse(
+        new CatalogLoader(
+                CuratedSource.local(files), client, api.url(), 10, temp.resolve("state"), stop)
+            .load());
+    assertTrue(state(file).error.contains("asked to stop"), state(file).error);
+  }
+
+  @Test
+  void theSameFileDeliveredAgainAddsNothing() throws Exception {
+    write("a.jsonl", 1, tracks(1, 3));
+    load(10);
+    var before = Map.copyOf(api.stored);
+    write("a.jsonl", 2, tracks(1, 3));
+    assertTrue(load(10));
+    assertEquals(before, api.stored);
+    assertEquals(List.of(3, 3), api.batchSizes);
   }
 
   @Test
@@ -124,17 +184,17 @@ class CatalogLoaderTest {
     Path file = write("a.jsonl", 2, track(1, "corrected"));
 
     assertTrue(load(10));
-    assertEquals("corrected", api.stored.get(id(1)).path("track").path("title").asText());
+    assertEquals("corrected", title(1));
     assertEquals(1, state(file).imported);
   }
 
   @Test
   void onlyTheLastLineOfARepeatedTrackIsSent() throws Exception {
     Path file = write("a.jsonl", 1, track(1, "first") + "\n" + track(1, "last"));
-    assertTrue(load(10));
+    assertTrue(load(1)); // also when the lines are in different batches
     assertEquals(List.of(1), api.batchSizes);
-    assertEquals("last", api.stored.get(id(1)).path("track").path("title").asText());
-    assertEquals(1, state(file).duplicates);
+    assertEquals("last", title(1));
+    assertEquals(1, state(file).outdated);
   }
 
   @Test
@@ -166,13 +226,13 @@ class CatalogLoaderTest {
   @Test
   void wrongUsageIsExitCode2() throws Exception {
     String file = write("a.jsonl", 1, "").toString();
-    assertEquals(2, CatalogLoader.run(new String[] {}));
-    assertEquals(2, CatalogLoader.run(new String[] {"no-such-file"}));
-    assertEquals(2, CatalogLoader.run(new String[] {file, "--batch-size", "501"}));
-    assertEquals(2, CatalogLoader.run(new String[] {file, "--batch-size"}));
-    assertEquals(2, CatalogLoader.run(new String[] {file, "--unknown"}));
-    assertEquals(2, CatalogLoader.run(new String[] {file, "--api", "not a url"}));
-    assertEquals(2, CatalogLoader.run(new String[] {"s3://"}));
+    assertEquals(2, run());
+    assertEquals(2, run("no-such-file"));
+    assertEquals(2, run(file, "--batch-size", "501"));
+    assertEquals(2, run(file, "--batch-size"));
+    assertEquals(2, run(file, "--unknown"));
+    assertEquals(2, run(file, "--api", "not a url"));
+    assertEquals(2, run("s3://"));
   }
 
   @Test
@@ -181,11 +241,12 @@ class CatalogLoaderTest {
     String state = temp.resolve("state").toString();
     assertEquals(
         0,
-        CatalogLoader.run(
-            new String[] {
-              file, "--api", api.url() + "/", "--batch-size", "2", "--state-dir", state
-            }));
+        run(file, "--api", api.url() + "/", "--batch-size", "2", "--state-dir", state));
     assertEquals(List.of(2, 2, 1), api.batchSizes);
+  }
+
+  private int run(String... args) throws Exception {
+    return CatalogLoader.run(args, stop);
   }
 
   private boolean load(int batchSize) throws Exception {
@@ -193,9 +254,9 @@ class CatalogLoaderTest {
   }
 
   private boolean load(int batchSize, String url) throws Exception {
-    CatalogApiClient client = new CatalogApiClient(url, 2, Duration.ofMillis(1));
+    CatalogApiClient client = new CatalogApiClient(url, 2, Duration.ofMillis(1), stop);
     return new CatalogLoader(
-            CuratedSource.local(files), client, url, batchSize, temp.resolve("state"))
+            CuratedSource.local(files), client, url, batchSize, temp.resolve("state"), stop)
         .load();
   }
 
@@ -208,6 +269,10 @@ class CatalogLoaderTest {
   private Path write(String name, int day, String content) throws IOException {
     Path file = Files.writeString(files.resolve(name), content);
     return Files.setLastModifiedTime(file, FileTime.fromMillis(day * 86_400_000L));
+  }
+
+  private String title(int n) {
+    return api.stored.get(id(n)).path("track").path("title").asText();
   }
 
   private static String id(int n) {

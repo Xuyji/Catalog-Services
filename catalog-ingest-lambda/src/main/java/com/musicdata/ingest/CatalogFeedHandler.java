@@ -12,6 +12,7 @@ import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -49,6 +50,8 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
 
   private static final String INCOMING = "incoming/";
   private static final String SEQUENCER = "sequencer";
+  /** Metadata for the catalog loader: which of two files with the same track is newer. */
+  static final String DELIVERED_AT = "delivered-at";
 
   /** The whole file is held in memory; this fits the 1024 MB function in template.yaml. */
   static final long MAX_INPUT_BYTES = 20L * 1024 * 1024;
@@ -110,6 +113,8 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
     }
     String sequencer = required(record.getS3().getObject().getSequencer(), "object sequencer");
 
+    Instant eventTime = Instant.ofEpochMilli(record.getEventTime().getMillis());
+
     HeadObjectResponse curated = head(bucket, curatedKey(key));
     if (curated != null && compareSequencers(sequencerOf(curated), sequencer) >= 0) {
       log.outcome = IngestLog.Outcome.DUPLICATE;
@@ -137,7 +142,12 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
 
     // Curated goes last: its sequencer marks the event as done, so a crash before it is retried.
     writeQuarantine(bucket, key, result.rejected(), sequencer);
-    put(bucket, curatedKey(key), toJsonLines(result.valid()), sequencer, curated);
+    put(
+        bucket,
+        curatedKey(key),
+        toJsonLines(result.valid()),
+        Map.of(SEQUENCER, sequencer, DELIVERED_AT, deliveredAt(eventTime, curated).toString()),
+        curated);
     log.outcome = IngestLog.Outcome.PROCESSED;
     log.validRecords = result.valid().size();
     log.rejectedRecords = result.rejected().size();
@@ -158,7 +168,19 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
     if (newerExists || (existing == null && rejected.isEmpty())) {
       return;
     }
-    put(bucket, key, toJsonLines(rejected), sequencer, existing);
+    put(bucket, key, toJsonLines(rejected), Map.of(SEQUENCER, sequencer), existing);
+  }
+
+  /**
+   * The time of the event, but always later than the version it replaces. The sequencer decides which
+   * version of a file is newer, and S3's clocks may disagree with it by a few milliseconds.
+   */
+  private static Instant deliveredAt(Instant eventTime, HeadObjectResponse replaced) {
+    String previous = replaced == null ? null : replaced.metadata().get(DELIVERED_AT);
+    if (previous == null || Instant.parse(previous).isBefore(eventTime)) {
+      return eventTime;
+    }
+    return Instant.parse(previous).plusMillis(1);
   }
 
   static String curatedKey(String incomingKey) {
@@ -213,13 +235,17 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
 
   /** Writes only if the object is still the one that {@link #head} saw. */
   private void put(
-      String bucket, String key, String body, String sequencer, HeadObjectResponse seen) {
+      String bucket,
+      String key,
+      String body,
+      Map<String, String> metadata,
+      HeadObjectResponse seen) {
     var request =
         PutObjectRequest.builder()
             .bucket(bucket)
             .key(key)
             .contentType("application/x-ndjson")
-            .metadata(Map.of(SEQUENCER, sequencer));
+            .metadata(metadata);
     if (seen == null) {
       request.ifNoneMatch("*");
     } else {

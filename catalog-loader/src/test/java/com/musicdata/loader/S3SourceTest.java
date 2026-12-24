@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.adobe.testing.s3mock.junit5.S3MockExtension;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -50,6 +52,23 @@ class S3SourceTest {
         "one",
         read(CuratedSource.s3(s3, "s3://catalog/curated/catalog/label A/").list().get(0)));
 
+    // The time that the ingestion function wrote, or else the time of the file
+    assertEquals(one.get(0).modified(), one.get(0).content().read().deliveredAt());
+    s3.putObject(
+        b ->
+            b.bucket("catalog")
+                .key("curated/catalog/c.jsonl")
+                .metadata(Map.of("delivered-at", "2026-11-02T10:00:00.123Z")),
+        RequestBody.fromString("three"));
+    assertEquals(
+        Instant.parse("2026-11-02T10:00:00.123Z"),
+        CuratedSource.s3(s3, "s3://catalog/curated/catalog/c.jsonl")
+            .list()
+            .get(0)
+            .content()
+            .read()
+            .deliveredAt());
+
     put("curated/catalog/b.jsonl", "replaced");
     assertThrows(S3Exception.class, () -> read(one.get(0)));
   }
@@ -59,8 +78,6 @@ class S3SourceTest {
   }
 
   private static String read(CuratedSource.Item item) throws Exception {
-    try (var in = item.content().open()) {
-      return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-    }
+    return new String(item.content().read().bytes(), StandardCharsets.UTF_8);
   }
 }

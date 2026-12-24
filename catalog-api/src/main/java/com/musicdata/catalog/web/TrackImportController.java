@@ -4,24 +4,31 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.musicdata.catalog.service.CatalogService;
+import com.musicdata.catalog.service.ImportResult;
+import com.musicdata.catalog.service.ImportResult.Status;
 import jakarta.validation.Valid;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Batch import. Each track succeeds or fails alone, and the response has one result per track in
- * request order. Sending a batch again is safe: tracks are upserts keyed by track id.
+ * request order. Sending a batch again is safe, and an older delivery never replaces a newer one.
  */
 @RestController
 @RequestMapping("/v1/tracks/batch")
@@ -29,18 +36,18 @@ public class TrackImportController {
 
   private static final Logger LOG = LoggerFactory.getLogger(TrackImportController.class);
 
-  public enum Status {
-    IMPORTED,
-    /** Another track already holds this ISRC. Nothing was changed. */
-    DUPLICATE,
-    /** The record is wrong. Sending it again cannot help. */
-    INVALID,
-    /** The database did not accept it. Send it again. */
-    FAILED
-  }
+  /** Computers' clocks differ a little. More than this is a mistake, and would block later updates. */
+  private static final Duration CLOCK_DIFFERENCE = Duration.ofMinutes(5);
 
-  /** Tracks stay as JSON here, so that one with a wrong type does not fail the whole batch. */
-  public record Request(@NotEmpty @Size(max = 500) List<JsonNode> tracks) {}
+  /** After this many database errors in a row, the rest of the batch is not tried. */
+  private static final int MAX_ERRORS_IN_A_ROW = 3;
+
+  /**
+   * @param deliveredAt when the label delivered these tracks
+   * @param tracks kept as JSON, so that one with a wrong type does not fail the whole batch
+   */
+  public record Request(
+      @NotNull Instant deliveredAt, @NotEmpty @Size(max = 500) List<JsonNode> tracks) {}
 
   public record Result(String trackId, Status status, String detail) {}
 
@@ -58,10 +65,25 @@ public class TrackImportController {
 
   @PostMapping
   public Response importTracks(@Valid @RequestBody Request request) {
-    return new Response(request.tracks().stream().map(this::importOne).toList());
+    if (request.deliveredAt().isAfter(Instant.now().plus(CLOCK_DIFFERENCE))) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "deliveredAt is in the future");
+    }
+    List<Result> results = new ArrayList<>();
+    int errors = 0;
+    for (JsonNode track : request.tracks()) {
+      // Each error can take as long as the database timeout. Answer before the client gives up.
+      Result result =
+          errors < MAX_ERRORS_IN_A_ROW
+              ? importOne(track, request.deliveredAt())
+              : new Result(
+                  track.path("trackId").asText(null), Status.FAILED, "not tried: database errors");
+      errors = result.status() == Status.FAILED ? errors + 1 : 0;
+      results.add(result);
+    }
+    return new Response(results);
   }
 
-  private Result importOne(JsonNode json) {
+  private Result importOne(JsonNode json, Instant deliveredAt) {
     String trackId = json.path("trackId").asText(null);
     TrackImport item;
     try {
@@ -81,13 +103,10 @@ public class TrackImportController {
       return new Result(trackId, Status.INVALID, problems);
     }
     try {
-      Optional<String> holder = catalog.trackIdByIsrc(item.track().isrc());
-      if (holder.isPresent() && !holder.get().equals(item.trackId())) {
-        return new Result(trackId, Status.DUPLICATE, "ISRC is already held by " + holder.get());
-      }
-      catalog.saveArtistName(item.track().artistId(), item.artistName().trim());
-      catalog.upsertTrack(item.track().toTrack(item.trackId()));
-      return new Result(trackId, Status.IMPORTED, null);
+      ImportResult result =
+          catalog.importTrack(
+              item.track().toTrack(item.trackId()), item.artistName().trim(), deliveredAt);
+      return new Result(trackId, result.status(), result.detail());
     } catch (DataAccessException e) {
       LOG.warn("import of track {} failed", trackId, e);
       return new Result(trackId, Status.FAILED, "database error");

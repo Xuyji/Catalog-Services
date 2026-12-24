@@ -4,9 +4,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.musicdata.loader.CuratedTrack.InvalidRecordException;
 import com.musicdata.loader.ImportState.Rejection;
 import com.musicdata.loader.ImportState.Status;
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
@@ -14,11 +12,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -27,7 +28,8 @@ import software.amazon.awssdk.services.s3.S3Client;
  * Imports curated track files into catalog-api, in batches.
  *
  * <p>Progress is saved after every batch. After a crash, at most one batch is sent again, and that
- * changes nothing because the API updates tracks by id.
+ * changes nothing because the API updates tracks by id. Two loaders on different computers are also
+ * safe: they repeat work, but the newest delivery of each track wins.
  */
 public final class CatalogLoader {
 
@@ -39,28 +41,58 @@ public final class CatalogLoader {
         --batch-size N     lines per batch, 1 to 500 (default 100)
         --max-attempts N   tries per batch before stopping, 1 to 10 (default 5)
         --state-dir DIR    where progress is kept (default .catalog-loader)
-      Exit code: 0 all files finished, 1 stopped early (run again to continue), 2 wrong usage.""";
+      Exit code: 0 all files finished, 1 not all finished (run again to continue), 2 wrong usage.""";
+
+  /** By then the API or S3 is the problem, not the files. */
+  private static final int MAX_FAILED_IN_A_ROW = 3;
 
   private final CuratedSource source;
   private final CatalogApiClient client;
   private final String api;
   private final int batchSize;
   private final Path stateDir;
+  private final CountDownLatch stop;
 
   CatalogLoader(
-      CuratedSource source, CatalogApiClient client, String api, int batchSize, Path stateDir) {
+      CuratedSource source,
+      CatalogApiClient client,
+      String api,
+      int batchSize,
+      Path stateDir,
+      CountDownLatch stop) {
     this.source = source;
     this.client = client;
     this.api = api;
     this.batchSize = batchSize;
     this.stateDir = stateDir;
+    this.stop = stop;
   }
 
   public static void main(String[] args) throws Exception {
-    System.exit(run(args));
+    CountDownLatch stop = new CountDownLatch(1);
+    CountDownLatch finished = new CountDownLatch(1);
+    // On Ctrl+C or SIGTERM, let the current batch finish and save its progress.
+    Runtime.getRuntime()
+        .addShutdownHook(
+            new Thread(
+                () -> {
+                  stop.countDown();
+                  try {
+                    finished.await(25, TimeUnit.SECONDS);
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                  }
+                }));
+    int exitCode = 1;
+    try {
+      exitCode = run(args, stop);
+    } finally {
+      finished.countDown();
+    }
+    System.exit(exitCode);
   }
 
-  static int run(String[] args) throws IOException, InterruptedException {
+  static int run(String[] args, CountDownLatch stop) throws IOException, InterruptedException {
     String from = null;
     String api = "http://localhost:8090";
     int batchSize = 100;
@@ -96,7 +128,7 @@ public final class CatalogLoader {
       } else {
         throw new IllegalArgumentException("no such file or folder: " + from);
       }
-      client = new CatalogApiClient(api, maxAttempts, Duration.ofSeconds(1));
+      client = new CatalogApiClient(api, maxAttempts, Duration.ofSeconds(1), stop);
     } catch (IllegalArgumentException e) {
       System.err.println(e.getMessage() + "\n" + USAGE);
       return 2;
@@ -104,10 +136,10 @@ public final class CatalogLoader {
       System.err.println("S3: " + e.getMessage());
       return 2;
     }
-    return new CatalogLoader(source, client, api, batchSize, stateDir).load() ? 0 : 1;
+    return new CatalogLoader(source, client, api, batchSize, stateDir, stop).load() ? 0 : 1;
   }
 
-  /** Returns false if it stopped before every file was finished. */
+  /** Returns false if any file is unfinished. */
   boolean load() throws IOException, InterruptedException {
     Files.createDirectories(stateDir);
     try (FileChannel channel =
@@ -122,14 +154,25 @@ public final class CatalogLoader {
       if (items.isEmpty()) {
         System.out.println("No files found.");
       }
+      boolean allDone = true;
+      int failedInARow = 0;
       for (CuratedSource.Item item : items) {
-        // Stop at the first unfinished file. A newer file loaded before it would be overwritten
-        // with older data when the import is run again.
-        if (!load(item)) {
+        if (stop.getCount() == 0) {
           return false;
         }
+        // One bad file does not hold up the rest. Loading a newer file first is safe, because the
+        // API never replaces a track with an older delivery.
+        if (load(item)) {
+          failedInARow = 0;
+        } else {
+          allDone = false;
+          if (++failedInARow == MAX_FAILED_IN_A_ROW) {
+            System.err.println("Stopping: " + failedInARow + " files failed in a row.");
+            return false;
+          }
+        }
       }
-      return true;
+      return allDone;
     } catch (SdkException e) {
       System.err.println("S3: " + e.getMessage());
       return false;
@@ -147,34 +190,29 @@ public final class CatalogLoader {
     state.status = Status.RUNNING;
     state.error = null;
     state.save(stateDir);
-    try (BufferedReader reader =
-        new BufferedReader(new InputStreamReader(item.content().open(), StandardCharsets.UTF_8))) {
-      for (int skipped = 0; skipped < state.linesDone; skipped++) {
-        reader.readLine();
-      }
-      List<String> lines = new ArrayList<>();
-      for (String line; (line = reader.readLine()) != null; ) {
-        lines.add(line);
-        if (lines.size() == batchSize) {
-          importBatch(lines, state);
-          lines.clear();
+    try {
+      CuratedSource.Content content = item.content().read();
+      List<String> lines = new String(content.bytes(), StandardCharsets.UTF_8).lines().toList();
+      Map<String, Integer> lastLines = lastLines(lines);
+      while (state.linesDone < lines.size()) {
+        if (stop.getCount() == 0) {
+          throw new IOException("asked to stop");
         }
-      }
-      if (!lines.isEmpty()) {
-        importBatch(lines, state);
+        importBatch(lines, lastLines, content.deliveredAt(), state);
       }
       state.status = Status.COMPLETED;
-    } catch (IOException | SdkException e) {
+    } catch (IOException | SdkException | DateTimeParseException e) {
       state.status = Status.FAILED;
       state.error = e.getMessage();
       System.err.println("  stopped after line " + state.linesDone + ": " + e.getMessage());
     }
     state.save(stateDir);
     System.out.printf(
-        "  %s: %d imported, %d duplicates skipped, %d rejected%s%n",
+        "  %s: %d imported, %d duplicates skipped, %d outdated, %d rejected%s%n",
         state.status,
         state.imported,
         state.duplicates,
+        state.outdated,
         state.rejected,
         state.rejected > 0
             ? " (see " + ImportState.file(stateDir, state.source, api) + ")"
@@ -182,48 +220,67 @@ public final class CatalogLoader {
     return state.status == Status.COMPLETED;
   }
 
+  /**
+   * The last valid line of each track. Only that one is sent: every line of a file has the same
+   * delivery time, so the API could not tell which of two is newer.
+   */
+  private static Map<String, Integer> lastLines(List<String> lines) {
+    Map<String, Integer> last = new HashMap<>();
+    for (int i = 0; i < lines.size(); i++) {
+      try {
+        last.put(CuratedTrack.toImportItem(lines.get(i)).path("trackId").asText(), i + 1);
+      } catch (InvalidRecordException e) {
+        // reported when its batch is imported
+      }
+    }
+    return last;
+  }
+
   /** Changes the state only once the whole batch has a final result. */
-  private void importBatch(List<String> lines, ImportState state)
+  private void importBatch(
+      List<String> lines, Map<String, Integer> lastLines, Instant deliveredAt, ImportState state)
       throws IOException, InterruptedException {
-    // By track id. If a track is repeated, only its last line is sent, so a retry cannot put an
-    // older line on top of a newer one.
-    Map<String, ObjectNode> items = new LinkedHashMap<>();
-    Map<String, Integer> itemLines = new HashMap<>();
+    int end = Math.min(state.linesDone + batchSize, lines.size());
+    List<ObjectNode> items = new ArrayList<>();
+    List<Integer> itemLines = new ArrayList<>();
     int repeated = 0;
     List<Rejection> rejections = new ArrayList<>();
-    for (int i = 0; i < lines.size(); i++) {
-      int lineNumber = state.linesDone + i + 1;
-      if (lines.get(i).isBlank()) {
+    for (int lineNumber = state.linesDone + 1; lineNumber <= end; lineNumber++) {
+      String line = lines.get(lineNumber - 1);
+      if (line.isBlank()) {
         continue;
       }
       try {
-        ObjectNode item = CuratedTrack.toImportItem(lines.get(i));
-        String trackId = item.path("trackId").asText();
-        if (items.put(trackId, item) != null) {
+        ObjectNode item = CuratedTrack.toImportItem(line);
+        if (lastLines.get(item.path("trackId").asText()) == lineNumber) {
+          items.add(item);
+          itemLines.add(lineNumber);
+        } else {
           repeated++;
         }
-        itemLines.put(trackId, lineNumber);
       } catch (InvalidRecordException e) {
         rejections.add(new Rejection(lineNumber, null, e.getMessage()));
       }
     }
-    List<String> trackIds = List.copyOf(items.keySet());
     List<CatalogApiClient.Result> results =
-        items.isEmpty() ? List.of() : client.send(List.copyOf(items.values()));
+        items.isEmpty() ? List.of() : client.send(items, deliveredAt);
 
-    state.duplicates += repeated;
+    state.outdated += repeated;
     for (int i = 0; i < results.size(); i++) {
-      String trackId = trackIds.get(i);
       switch (results.get(i).status()) {
         case "IMPORTED" -> state.imported++;
         case "DUPLICATE" -> state.duplicates++;
+        case "STALE" -> state.outdated++;
         default ->
             rejections.add(
-                new Rejection(itemLines.get(trackId), trackId, results.get(i).detail()));
+                new Rejection(
+                    itemLines.get(i),
+                    items.get(i).path("trackId").asText(),
+                    results.get(i).detail()));
       }
     }
     rejections.forEach(state::reject);
-    state.linesDone += lines.size();
+    state.linesDone = end;
     state.save(stateDir);
     System.out.println("  " + state.linesDone + " lines done");
   }

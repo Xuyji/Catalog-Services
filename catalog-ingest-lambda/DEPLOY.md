@@ -90,12 +90,19 @@ It does not test retries or alarms.
 
 ## If a delivery fails
 
-The failure queue holds the original event and the error for 14 days. After fixing the cause, copy the file
-onto itself to send a new event:
+The failure queue holds the original event and the error for 14 days. After fixing the cause, send the events
+again (needs `jq`):
 
 ```bash
-aws s3 cp s3://<bucket>/incoming/<file> s3://<bucket>/incoming/<file> --metadata-directive REPLACE
+./redrive-failed.sh catalog-ingest-dev
 ```
+
+Each event is deleted from the queue once it works. One that fails again stays in the queue. If a newer version of
+the file has been processed in the meantime, the old event is skipped.
+
+This script has been tested against a stand-in for the AWS CLI, not against a real queue.
+
+Do not copy the file onto itself instead. That counts as a new delivery, so its tracks would replace newer ones.
 
 ## Remove everything
 

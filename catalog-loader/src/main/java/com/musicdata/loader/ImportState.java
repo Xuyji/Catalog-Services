@@ -29,6 +29,8 @@ final class ImportState {
   public int linesDone;
   public int imported;
   public int duplicates;
+  /** Not sent or not stored because the catalog, or a later line, has a newer version. */
+  public int outdated;
   public int rejected;
   public List<Rejection> rejections = new ArrayList<>();
   public String error;
