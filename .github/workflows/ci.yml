@@ -35,6 +35,9 @@ jobs:
         working-directory: catalog-ingest-lambda
       - run: shellcheck catalog-ingest-lambda/*.sh catalog-ingest-lambda/src/test/resources/*.sh
       - run: catalog-ingest-lambda/src/test/resources/redrive-test.sh
+      - run: shellcheck monitoring/*.sh
+      - name: Prometheus alerts go off when they should
+        run: docker run --rm -v "$PWD/monitoring:/m:ro" --entrypoint promtool prom/prometheus:v3.0.1 test rules /m/alerts-test.yml
 
   end-to-end:
     name: S3 file to Cassandra, end to end
@@ -62,7 +65,7 @@ jobs:
       - name: Start catalog-api with Cassandra
         run: docker compose up -d --build catalog-api
       - name: Simultaneous writes and repairs against Cassandra
-        run: CASSANDRA_TEST=true ./gradlew :catalog-api:test --tests '*CatalogCassandraTest' --info | grep -E 'PASSED|FAILED|Simultaneous|Error|expected|BUILD'
+        run: CASSANDRA_TEST=true ./gradlew :catalog-api:test --tests '*CatalogCassandraTest' --tests '*DatabaseUseTest' --info | grep -E 'PASSED|FAILED|Simultaneous|Error|expected|BUILD'
       - name: Start S3Mock and the function
         run: |
           unzip -q catalog-ingest-lambda.zip -d task
@@ -218,6 +221,40 @@ jobs:
           grep -F 'DIFFERENT artist nobody lists t000001' all.txt > /dev/null
           check --repair
           grep -F 'repaired' all.txt > /dev/null
+      - name: Follow one file through the logs, from S3 to its row in Cassandra
+        run: |
+          docker logs fn > fn.log 2>&1
+          docker compose logs --no-log-prefix catalog-api > api.log
+          trace() { monitoring/trace.sh "$1" fn.log .catalog-loader/events.jsonl api.log; }
+          field() { grep -oE "$1=[^ ]+" | cut -d= -f2-; }
+          # Three versions of this file were delivered. The last one is the correction.
+          trace incoming/labelA/tracks.jsonl > versions.txt; cat versions.txt
+          test "$(awk '{print $2}' versions.txt | sort -u | wc -l)" = 3
+          grep DUPLICATE versions.txt > /dev/null
+          id=$(aws s3api head-object --bucket demo --key curated/catalog/labelA/tracks.jsonl --query 'Metadata."correlation-id"' --output text)
+          echo "== $id"; trace "$id" | tee one.txt
+          test "$(awk '{print $4}' one.txt | xargs)" = "file_ingested import_started batch_stored batch_done import_finished"
+          test "$(field importId < one.txt | sort -u | wc -l)" = 1
+          # Its delivery time is also the write time of the row.
+          delivered=$(field deliveredAt < one.txt | sort -u)
+          written=$(docker compose exec -T cassandra cqlsh -e "SELECT WRITETIME(title) FROM music_catalog.tracks WHERE track_id = 't-usrc17607839'" | grep -oE '[0-9]{16}')
+          echo "delivered $delivered, written $written"
+          expected="$(date -u -d "@${written:0:10}" +%FT%T).${written:10:3}Z"
+          test "${expected/.000Z/Z} ${written:13}" = "$delivered 000"
+
+          echo "== the interrupted import: one import, continued several times"
+          trace incoming/labelB/large.jsonl > large.txt
+          grep -vE 'batch_(done|stored)' large.txt
+          test "$(field importId < large.txt | sort -u | wc -l)" = 1
+          for expected in STOPPED FAILED COMPLETED batch_retry; do grep "$expected" large.txt > /dev/null; done
+          if trace no/such/file; then echo "should have failed"; exit 1; fi
+      - name: Every metric used by an alert exists
+        run: |
+          curl -fsS $API/actuator/prometheus > metrics.txt
+          grep -oE '(http_server|cassandra|catalog)_[a-z_]+' monitoring/alerts.yml | grep -E '_(count|bucket|total)$' | sort -u > names.txt
+          test "$(wc -l < names.txt)" = 5
+          while read -r name; do echo "== $name"; grep -m1 "^$name{" metrics.txt; done < names.txt
+          grep -E '^cassandra_requests_seconds_count' metrics.txt
       - name: Container logs
         if: always()
         run: docker logs --tail 40 fn; docker logs --tail 50 s3; docker compose logs --tail 60 catalog-api

@@ -10,6 +10,13 @@ Parameters:
   BucketName:
     Type: String
     Description: Bucket to create (globally unique). Label deliveries go under incoming/
+  AlarmEmail:
+    Type: String
+    Default: ""
+    Description: Gets an email when an alarm goes off. AWS first sends a link to confirm. Empty for none.
+
+Conditions:
+  SendsEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
 
 Mappings:
   Settings:
@@ -144,26 +151,25 @@ Resources:
                   - Name: prefix
                     Value: incoming/
 
-  FunctionErrorsAlarm:
-    Type: AWS::CloudWatch::Alarm
+  # The loader runs outside AWS and sends its log here with --log-group. Its lines carry metrics too.
+  LoaderLogs:
+    Type: AWS::Logs::LogGroup
     Properties:
-      AlarmDescription: The ingest function threw an error in the last 5 minutes.
-      Namespace: AWS/Lambda
-      MetricName: Errors
-      Dimensions:
-        - Name: FunctionName
-          Value: !Ref CatalogIngestFunction
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 0
-      ComparisonOperator: GreaterThanThreshold
-      TreatMissingData: notBreaching
+      RetentionInDays: !FindInMap [Settings, !Ref Environment, LogDays]
+
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Condition: SendsEmail
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlarmEmail
 
   FailedDeliveriesAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmDescription: A delivery failed every retry and is waiting in the failure queue.
+      AlarmDescription: >-
+        A file failed every retry and is waiting in the failure queue. Read "reason" in the Files table, fix the cause, then run redrive-failed.sh.
       Namespace: AWS/SQS
       MetricName: ApproximateNumberOfMessagesVisible
       Dimensions:
@@ -175,6 +181,167 @@ Resources:
       Threshold: 0
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
+      AlarmActions: !If [SendsEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+  FunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: >-
+        The function failed on a file. Lambda tries twice more, so act only if FailedDeliveriesAlarm follows. "reason" in the Files table has the error.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CatalogIngestFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [SendsEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+  FilesRejectedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: >-
+        A whole file was unusable, for example too large. Nothing was imported from it. "reason" in the Files table says why; ask the label for a new file.
+      Namespace: CatalogIngest
+      MetricName: FilesRejected
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CatalogIngestFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [SendsEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+  ManyRejectedRecordsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: >-
+        More than 20% of the records were rejected, so a label probably changed its format. Compare the
+        reasons in quarantine/ and send them to the label.
+      Metrics:
+        - Id: share
+          Expression: IF(valid + rejected > 0, 100 * rejected / (valid + rejected), 0)
+          Label: Rejected records (%)
+        - Id: valid
+          ReturnData: false
+          MetricStat:
+            Stat: Sum
+            Period: 300
+            Metric:
+              Namespace: CatalogIngest
+              MetricName: ValidRecords
+              Dimensions:
+                - Name: FunctionName
+                  Value: !Ref CatalogIngestFunction
+        - Id: rejected
+          ReturnData: false
+          MetricStat:
+            Stat: Sum
+            Period: 300
+            Metric:
+              Namespace: CatalogIngest
+              MetricName: RejectedRecords
+              Dimensions:
+                - Name: FunctionName
+                  Value: !Ref CatalogIngestFunction
+      EvaluationPeriods: 1
+      Threshold: 20
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [SendsEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+  SlowFilesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: >-
+        A file took more than 90 of the 120 seconds allowed. Raise Timeout or MemorySize before larger files start to fail.
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CatalogIngestFunction
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 90000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [SendsEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+  EventsWaitingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: >-
+        A file waited more than 15 minutes to be cleaned, and events are dropped into the failure queue after 60. Look for throttling and the account's concurrency limit.
+      Namespace: AWS/Lambda
+      MetricName: AsyncEventAge
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CatalogIngestFunction
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 900000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [SendsEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+  ImportFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: >-
+        The loader gave up on a file or could not read S3. "reason" in the Imports table says why. Once catalog-api and Cassandra are healthy, run the loader again; it continues where it stopped.
+      Namespace: CatalogImport
+      MetricName: ImportFailures
+      Dimensions:
+        - Name: LogGroup
+          Value: !Ref LoaderLogs
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [SendsEmail, [!Ref AlarmTopic], !Ref AWS::NoValue]
+
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Ref AWS::StackName
+      DashboardBody: !Sub |
+        {
+         "widgets": [
+          {"type": "alarm", "x": 0, "y": 0, "width": 16, "height": 4, "properties": {"title": "Needs action? Each alarm says what to do", "alarms": ["${FailedDeliveriesAlarm.Arn}", "${FunctionErrorsAlarm.Arn}", "${FilesRejectedAlarm.Arn}", "${ManyRejectedRecordsAlarm.Arn}", "${SlowFilesAlarm.Arn}", "${EventsWaitingAlarm.Arn}", "${ImportFailuresAlarm.Arn}"]}},
+          {"type": "text", "x": 16, "y": 0, "width": 8, "height": 4, "properties": {"markdown": "**Follow one file:** copy its `correlationId` from a table below, then open Logs Insights and run the saved query **${AWS::StackName}/trace one file**. It lists every step of that file, in order."}},
+          {"type": "metric", "x": 0, "y": 4, "width": 8, "height": 6, "properties": {"title": "Files", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "view": "timeSeries", "metrics": [["AWS/Lambda", "AsyncEventsReceived", "FunctionName", "${CatalogIngestFunction}", {"label": "received"}], ["CatalogIngest", "FilesProcessed", "FunctionName", "${CatalogIngestFunction}", {"label": "cleaned"}], ["CatalogIngest", "DuplicateEvents", "FunctionName", "${CatalogIngestFunction}", {"label": "duplicate events skipped"}], ["CatalogIngest", "FilesRejected", "FunctionName", "${CatalogIngestFunction}", {"label": "rejected whole"}]]}},
+          {"type": "metric", "x": 8, "y": 4, "width": 8, "height": 6, "properties": {"title": "Records", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "view": "timeSeries", "metrics": [["CatalogIngest", "ValidRecords", "FunctionName", "${CatalogIngestFunction}", {"label": "valid"}], ["CatalogIngest", "RejectedRecords", "FunctionName", "${CatalogIngestFunction}", {"label": "rejected by the function"}], ["CatalogImport", "RecordsImported", "LogGroup", "${LoaderLogs}", {"label": "imported into the catalog"}], ["CatalogImport", "RecordsRefused", "LogGroup", "${LoaderLogs}", {"label": "refused by the catalog"}]]}},
+          {"type": "metric", "x": 16, "y": 4, "width": 8, "height": 6, "properties": {"title": "Failures and retries", "region": "${AWS::Region}", "period": 300, "stat": "Sum", "view": "timeSeries", "metrics": [["AWS/Lambda", "Errors", "FunctionName", "${CatalogIngestFunction}", {"label": "function failures"}], ["AWS/Lambda", "Throttles", "FunctionName", "${CatalogIngestFunction}", {"label": "function throttled"}], ["CatalogImport", "ImportFailures", "LogGroup", "${LoaderLogs}", {"label": "import failures"}], ["CatalogImport", "BatchRetries", "LogGroup", "${LoaderLogs}", {"label": "batches sent again"}]]}},
+          {"type": "metric", "x": 0, "y": 10, "width": 8, "height": 6, "properties": {"title": "Failure queue: files waiting for a person", "region": "${AWS::Region}", "period": 300, "stat": "Maximum", "view": "timeSeries", "metrics": [["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${FailedDeliveries.QueueName}", {"label": "files"}]]}},
+          {"type": "metric", "x": 8, "y": 10, "width": 8, "height": 6, "properties": {"title": "Slowest file (ms)", "region": "${AWS::Region}", "period": 300, "stat": "Maximum", "view": "timeSeries", "metrics": [["AWS/Lambda", "Duration", "FunctionName", "${CatalogIngestFunction}", {"label": "cleaning (stops at 120,000)"}], ["CatalogImport", "ImportDuration", "LogGroup", "${LoaderLogs}", {"label": "importing"}]]}},
+          {"type": "metric", "x": 16, "y": 10, "width": 8, "height": 6, "properties": {"title": "Longest wait before cleaning (ms)", "region": "${AWS::Region}", "period": 300, "stat": "Maximum", "view": "timeSeries", "metrics": [["AWS/Lambda", "AsyncEventAge", "FunctionName", "${CatalogIngestFunction}", {"label": "event age"}]]}},
+          {"type": "log", "x": 0, "y": 16, "width": 12, "height": 6, "properties": {"title": "Latency per batch (ms): API answer, and the part spent storing in Cassandra", "region": "${AWS::Region}", "view": "timeSeries", "query": "SOURCE '${LoaderLogs}' | filter event = 'batch_done' | stats pct(apiMs, 50) as api_p50, pct(apiMs, 95) as api_p95, pct(apiMs, 99) as api_p99, pct(storeMs, 50) as store_p50, pct(storeMs, 95) as store_p95 by bin(5m)"}},
+          {"type": "log", "x": 12, "y": 16, "width": 12, "height": 6, "properties": {"title": "Imports, with records per second", "region": "${AWS::Region}", "view": "table", "query": "SOURCE '${LoaderLogs}' | filter event = 'import_finished' | fields @timestamp, outcome, source, imported, duplicates, outdated, rejected, recordsPerSecond, ImportDuration, BatchRetries, reason, correlationId | sort @timestamp desc | limit 20"}},
+          {"type": "log", "x": 0, "y": 22, "width": 24, "height": 6, "properties": {"title": "Files, with records per second", "region": "${AWS::Region}", "view": "table", "query": "SOURCE '${IngestLogs}' | filter event = 'file_ingested' | fields @timestamp, outcome, key, ValidRecords, RejectedRecords, recordsPerSecond, durationMs, reason, correlationId | sort @timestamp desc | limit 20"}}
+         ]
+        }
+
+  TraceQuery:
+    Type: AWS::Logs::QueryDefinition
+    Properties:
+      Name: !Sub ${AWS::StackName}/trace one file
+      LogGroupNames: [!Ref IngestLogs, !Ref LoaderLogs]
+      QueryString: |
+        # Put the file's correlationId between the quotes
+        filter correlationId = 'PASTE-ID-HERE'
+        | sort @timestamp asc
+        | display @timestamp, service, event, outcome, key, source, ValidRecords, RejectedRecords, firstLine, lastLine, imported, rejected, reason, importId
 
 Outputs:
   Bucket:
@@ -183,5 +350,7 @@ Outputs:
     Value: !Ref CatalogIngestFunction
   LogGroup:
     Value: !Ref IngestLogs
+  LoaderLogGroup:
+    Value: !Ref LoaderLogs
   FailureQueueUrl:
     Value: !Ref FailedDeliveries

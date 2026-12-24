@@ -130,17 +130,98 @@ class TemplateTest {
 
   @Test
   void staysWithinTheFreeTier() {
-    int alarms = 0;
+    int alarmMetrics = 0;
     for (JsonNode resource : resources) {
-      if (resource.get("Type").asText().equals("AWS::CloudWatch::Alarm")) {
-        alarms++;
-      }
+      // An alarm that calculates is charged for each metric that it reads.
+      alarmMetrics += resource.findValues("MetricName").size();
       assertFalse(resource.get("Type").asText().startsWith("AWS::KMS"));
     }
-    assertTrue(alarms <= 10);
+    assertEquals(8, alarmMetrics, "ten are free");
     // New accounts can have a concurrency limit too low to reserve any of it.
     assertFalse(function.has("ReservedConcurrentExecutions"));
     assertFalse(function.has("ProvisionedConcurrencyConfig"));
+  }
+
+  /** A misspelled name would give an empty chart, or an alarm that never goes off. */
+  @Test
+  void dashboardAndAlarmsUseOnlyMetricsThatExist() throws IOException {
+    Set<String> existing = new TreeSet<>();
+    for (String name :
+        List.of("Errors", "Throttles", "Duration", "AsyncEventsReceived", "AsyncEventAge")) {
+      existing.add("AWS/Lambda " + name + " FunctionName");
+    }
+    existing.add("AWS/SQS ApproximateNumberOfMessagesVisible QueueName");
+    IngestLog.METRICS.forEach(m -> existing.add("CatalogIngest " + m.get("Name") + " FunctionName"));
+    // EventLogTest in catalog-loader checks these names.
+    for (String name :
+        List.of("RecordsImported", "RecordsRefused", "ImportFailures", "BatchRetries", "ImportDuration")) {
+      existing.add("CatalogImport " + name + " LogGroup");
+    }
+
+    Set<String> shown = new TreeSet<>();
+    Set<String> listedAlarms = new TreeSet<>();
+    for (JsonNode widget : dashboard().get("widgets")) {
+      for (JsonNode m : widget.at("/properties/metrics")) {
+        shown.add(m.get(0).asText() + " " + m.get(1).asText() + " " + m.get(2).asText());
+      }
+      widget.at("/properties/alarms").forEach(a -> listedAlarms.add(a.asText()));
+    }
+    assertEquals(Set.of(), minus(shown, existing));
+    assertEquals(Set.of(), minus(custom(existing), shown), "every metric we pay for is on the dashboard");
+
+    Set<String> alarms = new TreeSet<>();
+    resources
+        .fields()
+        .forEachRemaining(
+            r -> {
+              JsonNode alarm = r.getValue().get("Properties");
+              if (!r.getValue().get("Type").asText().equals("AWS::CloudWatch::Alarm")) {
+                return;
+              }
+              alarms.add("${" + r.getKey() + ".Arn}");
+              assertTrue(alarm.has("AlarmActions"), r.getKey());
+              for (JsonNode m : alarm.findParents("MetricName")) {
+                String name =
+                    m.get("Namespace").asText()
+                        + " " + m.get("MetricName").asText()
+                        + " " + m.at("/Dimensions/0/Name").asText();
+                assertTrue(existing.contains(name), name);
+              }
+            });
+    assertEquals(alarms, listedAlarms);
+  }
+
+  /** The queries read fields of the log lines, so a renamed field must fail here. */
+  @Test
+  void savedQueriesNameTheTwoLogGroups() throws IOException {
+    for (JsonNode widget : dashboard().get("widgets")) {
+      if (widget.get("type").asText().equals("log")) {
+        assertTrue(
+            widget
+                .at("/properties/query")
+                .asText()
+                .matches("(?s)SOURCE '\\$\\{(IngestLogs|LoaderLogs)}' \\| filter event = .*"));
+      }
+    }
+    JsonNode query = resources.at("/TraceQuery/Properties");
+    assertEquals(List.of("IngestLogs", "LoaderLogs"), strings(query.get("LogGroupNames")));
+    assertTrue(query.get("QueryString").asText().contains("correlationId"));
+  }
+
+  private static JsonNode dashboard() throws IOException {
+    return new ObjectMapper().readTree(resources.at("/Dashboard/Properties/DashboardBody").asText());
+  }
+
+  private static Set<String> custom(Set<String> metrics) {
+    Set<String> custom = new TreeSet<>(metrics);
+    custom.removeIf(m -> m.startsWith("AWS/"));
+    return custom;
+  }
+
+  private static Set<String> minus(Set<String> all, Set<String> removed) {
+    Set<String> left = new TreeSet<>(all);
+    left.removeAll(removed);
+    return left;
   }
 
   private static JsonNode statements() {

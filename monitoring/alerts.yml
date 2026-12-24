@@ -1,0 +1,50 @@
+# Prometheus alerts for catalog-api, from the metrics at /actuator/prometheus.
+# monitoring/alerts-test.yml checks when each one goes off.
+groups:
+  - name: catalog-api
+    rules:
+      - alert: CatalogApiErrors
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="catalog-api", status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count{job="catalog-api"}[5m])) > 0.01
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: More than 1% of requests fail
+          action: If CassandraErrors is also on, start there. Otherwise find ERROR lines in the API's log.
+
+      # An import sends hundreds of tracks at once and is slow by design, so it is left out.
+      - alert: CatalogApiSlow
+        expr: |
+          histogram_quantile(0.99, sum by (le) (
+            rate(http_server_requests_seconds_bucket{job="catalog-api", uri=~"/v1/(tracks|artists)/\\{.*"}[5m]))) > 0.25
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: 1 in 100 single requests takes over 250 ms
+          action: Compare with cassandra_requests_seconds. If that is fast, look at the API's CPU, and at imports running now.
+
+      - alert: CassandraErrors
+        expr: sum by (kind, outcome) (rate(cassandra_requests_seconds_count{job="catalog-api", outcome!="success"}[5m])) > 0
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Cassandra requests fail ({{ $labels.kind }}: {{ $labels.outcome }})"
+          action: Run nodetool status. DriverTimeoutException means overloaded or unreachable. A running import waits and tries again.
+
+      - alert: CassandraSlow
+        expr: |
+          histogram_quantile(0.99, sum by (le, kind) (
+            rate(cassandra_requests_seconds_bucket{job="catalog-api"}[5m]))) > 0.1
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "1 in 100 Cassandra requests takes over 100 ms ({{ $labels.kind }}); the limit is 500 ms"
+          action: Lower the loader's --workers if an import is running. Then look at nodetool tpstats and compactionstats.
+
+      - alert: ImportTracksFailing
+        expr: sum(increase(catalog_import_tracks_total{job="catalog-api", status="FAILED"}[10m])) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: Tracks of an import could not be stored
+          action: Find event=batch_stored with level=WARN in the API's log. If the loader gave up, run it again.

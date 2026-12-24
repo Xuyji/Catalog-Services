@@ -1,0 +1,49 @@
+# Run: promtool test rules monitoring/alerts-test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: healthy traffic is quiet
+    interval: 1m
+    input_series:
+      - { series: 'http_server_requests_seconds_count{job="catalog-api", status="200"}', values: 0+600x30 }
+      - { series: 'http_server_requests_seconds_count{job="catalog-api", status="500"}', values: 0+1x30 }
+      - { series: 'http_server_requests_seconds_bucket{job="catalog-api", uri="/v1/tracks/{trackId}", le="0.1"}', values: 0+600x30 }
+      - { series: 'http_server_requests_seconds_bucket{job="catalog-api", uri="/v1/tracks/{trackId}", le="+Inf"}', values: 0+600x30 }
+      # Slow, but an import
+      - { series: 'http_server_requests_seconds_bucket{job="catalog-api", uri="/v1/tracks/batch", le="1"}', values: 0x30 }
+      - { series: 'http_server_requests_seconds_bucket{job="catalog-api", uri="/v1/tracks/batch", le="5"}', values: 0+60x30 }
+      - { series: 'http_server_requests_seconds_bucket{job="catalog-api", uri="/v1/tracks/batch", le="+Inf"}', values: 0+60x30 }
+      - { series: 'cassandra_requests_seconds_count{job="catalog-api", kind="read", outcome="success"}', values: 0+600x30 }
+      - { series: 'cassandra_requests_seconds_bucket{job="catalog-api", kind="read", le="0.05"}', values: 0+600x30 }
+      - { series: 'cassandra_requests_seconds_bucket{job="catalog-api", kind="read", le="+Inf"}', values: 0+600x30 }
+      - { series: 'catalog_import_tracks_total{job="catalog-api", status="FAILED"}', values: 0x30 }
+    alert_rule_test: &all
+      - { eval_time: 25m, alertname: CatalogApiErrors, exp_alerts: [] }
+      - { eval_time: 25m, alertname: CatalogApiSlow, exp_alerts: [] }
+      - { eval_time: 25m, alertname: CassandraErrors, exp_alerts: [] }
+      - { eval_time: 25m, alertname: CassandraSlow, exp_alerts: [] }
+      - { eval_time: 25m, alertname: ImportTracksFailing, exp_alerts: [] }
+
+  - name: each problem sets off its own alert
+    interval: 1m
+    input_series:
+      - { series: 'http_server_requests_seconds_count{job="catalog-api", status="200"}', values: 0+90x30 }
+      - { series: 'http_server_requests_seconds_count{job="catalog-api", status="500"}', values: 0+10x30 }
+      - { series: 'http_server_requests_seconds_bucket{job="catalog-api", uri="/v1/tracks/{trackId}", le="0.25"}', values: 0+90x30 }
+      - { series: 'http_server_requests_seconds_bucket{job="catalog-api", uri="/v1/tracks/{trackId}", le="0.5"}', values: 0+100x30 }
+      - { series: 'http_server_requests_seconds_bucket{job="catalog-api", uri="/v1/tracks/{trackId}", le="+Inf"}', values: 0+100x30 }
+      - { series: 'cassandra_requests_seconds_count{job="catalog-api", kind="batch", outcome="DriverTimeoutException"}', values: 0+5x30 }
+      - { series: 'cassandra_requests_seconds_bucket{job="catalog-api", kind="batch", le="0.1"}', values: 0+90x30 }
+      - { series: 'cassandra_requests_seconds_bucket{job="catalog-api", kind="batch", le="0.5"}', values: 0+100x30 }
+      - { series: 'cassandra_requests_seconds_bucket{job="catalog-api", kind="batch", le="+Inf"}', values: 0+100x30 }
+      - { series: 'catalog_import_tracks_total{job="catalog-api", status="FAILED"}', values: 0+3x30 }
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 25m
+        exp_samples:
+          - { labels: '{alertname="CatalogApiErrors"}', value: 1 }
+          - { labels: '{alertname="CatalogApiSlow"}', value: 1 }
+          - { labels: '{alertname="CassandraErrors"}', value: 1 }
+          - { labels: '{alertname="CassandraSlow"}', value: 1 }
+          - { labels: '{alertname="ImportTracksFailing"}', value: 1 }

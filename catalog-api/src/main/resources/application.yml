@@ -20,6 +20,11 @@ server:
   shutdown: graceful
 
 management:
+  metrics:
+    distribution:
+      percentiles-histogram:   # lets Prometheus work out p95 and p99 over all copies of the API
+        http.server.requests: true
+        cassandra.requests: true
   endpoints:
     web:
       exposure:

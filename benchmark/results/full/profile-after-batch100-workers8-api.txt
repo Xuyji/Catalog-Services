@@ -1,0 +1,53 @@
+{"id": "profile", "workers": 8, "version": "after", "records": 50000, "batch": 100, "exit_code": 0, "seconds": 32.376, "records_per_s": 1544.4, "api": {"requests": 500, "requests_per_s": 16.05, "tracks_per_s": 1605.4, "p50_ms": 350.563, "p95_ms": 1115.361, "p99_ms": 2885.054, "not_200": 0}, "function_seconds": null, "imported": 50000, "failed_or_rejected": 0, "retried_tracks": 0, "retry_percent": 0.0, "recovery": null, "usage": {"api": {"cpu_cores": 1.12, "cpu_seconds": 35.4, "peak_memory_mb": 878}, "cassandra": {"cpu_cores": 2.44, "cpu_seconds": 77.0, "peak_memory_mb": 1516}, "loader": {"cpu_cores": 0.16, "cpu_seconds": 5.1, "peak_memory_mb": 373}, "machine": {"busy_percent": 95.1, "iowait_percent": 0.0, "steal_percent": 0.0}}, "cassandra": {"gc_ms": 668, "requests": {"Read": {"count": 200000, "mean_us": 134, "timeouts": 0, "p50_us": 50, "p95_us": 535, "p99_us": 1331}, "Write": {"count": 50000, "mean_us": 360, "timeouts": 0, "p50_us": 215, "p95_us": 1109, "p99_us": 2759}, "CASWrite": {"count": 50000, "mean_us": 903, "timeouts": 0, "p50_us": 642, "p95_us": 2759, "p99_us": 5722}}, "table_writes": {"music_catalog.artist_rows_by_track": 50000, "music_catalog.artists": 50000, "music_catalog.tracks": 50000, "music_catalog.tracks_by_artist": 50000, "music_catalog.tracks_by_isrc": 50000, "system.batches": 100000, "system.paxos": 150000}, "writes_per_record": 10.0, "flushed_bytes": 28014935, "compacted_bytes": 9566530, "disk_bytes": 138838016, "disk_bytes_per_input_byte": 11.9}}
+Request threads: time waiting, by line of this project (ms): total 218850
+  35.3%       77252  service.CatalogService.claimIsrc:300
+  25.3%       55437  service.CatalogService.write:220
+  20.6%       45077  service.CatalogService.await:273
+  18.5%       40545  service.CatalogService.stored:324
+   0.2%         376  web.CorrelationFilter.doFilterInternal:38
+   0.1%         161  web.TrackImportController.importOne:120
+   0.0%           2  web.TrackImportController.importOne:138
+   0.0%           0  service.CatalogService.write:200
+
+CPU samples, by thread: total 678
+  63.7%         432  http-nio-exec
+  21.1%         143  s-io
+  12.7%          86  main
+   0.9%           6  background-preinit
+   0.9%           6  s-admin
+   0.6%           4  s-timer
+   0.1%           1  Notification Thread
+
+CPU samples, by line of this project: total 678
+  27.4%         186  (not in this project's code)
+  10.9%          74  CatalogApplication.main:12
+  10.5%          71  web.CorrelationFilter.doFilterInternal:38
+   8.1%          55  web.TrackImportController.importOne:138
+   6.9%          47  web.TrackImportController.importOne:128
+   6.6%          45  web.TrackImportController.importOne:120
+   6.0%          41  service.CatalogService.stored:324
+   4.6%          31  service.CatalogService.write:220
+   4.0%          27  service.CatalogService.claimIsrc:300
+   2.2%          15  service.CatalogService.readResult:256
+   2.1%          14  service.CatalogService.write:200
+   1.2%           8  web.TrackImportController.importTracks:92
+   0.9%           6  service.CatalogService.readResult:265
+   0.9%           6  service.CatalogService.readResult:257
+   0.7%           5  CassandraMetrics.record:33
+
+CPU samples, by method: total 678
+   2.5%          17  java.util.HashMap.getNode
+   2.4%          16  jdk.internal.loader.URLClassPath$JarLoader.checkJar
+   2.4%          16  java.util.concurrent.ConcurrentHashMap.get
+   1.8%          12  org.hibernate.validator.internal.engine.path.PathImpl.setLeafNodeValueIfRequired
+   1.5%          10  java.util.HashMap.put
+   1.2%           8  io.netty.channel.nio.NioEventLoop.run
+   1.2%           8  java.lang.ThreadLocal$ThreadLocalMap.getEntry
+   1.2%           8  com.datastax.oss.driver.internal.core.config.typesafe.TypesafeDriverExecutionProfile.getCached
+   1.0%           7  java.util.concurrent.ConcurrentHashMap.putVal
+   1.0%           7  org.springframework.beans.factory.support.DefaultListableBeanFactory.findAutowireCandidates
+   0.9%           6  java.util.Arrays.copyOf
+   0.9%           6  java.lang.StringLatin1.hashCode
+   0.9%           6  com.datastax.oss.driver.internal.core.type.codec.registry.CachingCodecRegistry.codecFor
+   0.9%           6  com.datastax.oss.driver.internal.core.cql.DefaultBatchStatement.getKeyspace
+   0.9%           6  ch.qos.logback.classic.spi.TurboFilterList.getTurboFilterChainDecision

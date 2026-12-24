@@ -16,11 +16,11 @@ public record TrackRequest(
     /** ISO 3901 ISRC, e.g. USRC17607839. */
     @NotBlank @Pattern(regexp = "^[A-Z]{2}[A-Z0-9]{3}\\d{7}$") String isrc,
     @NotBlank @Size(max = 500) String title,
-    @NotBlank String artistId,
-    String albumId,
+    @NotBlank @Size(max = 255) String artistId,
+    @Size(max = 255) String albumId,
     @Positive @Max(7_200_000) long durationMs,
     @NotNull LocalDate releaseDate,
-    @Size(max = 20) Set<@NotBlank String> genres,
+    @Size(max = 20) Set<@NotBlank @Size(max = 100) String> genres,
     boolean explicit) {
 
   public Track toTrack(String trackId) {

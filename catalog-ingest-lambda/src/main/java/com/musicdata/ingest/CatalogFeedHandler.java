@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
@@ -52,6 +53,8 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
   private static final String SEQUENCER = "sequencer";
   /** Metadata for the catalog loader: which of two files with the same track is newer. */
   static final String DELIVERED_AT = "delivered-at";
+  /** Metadata that the loader passes on, so one id finds a file in the logs of every service. */
+  static final String CORRELATION_ID = "correlation-id";
 
   /** The whole file is held in memory; this fits the 1024 MB function in template.yaml. */
   static final long MAX_INPUT_BYTES = 20L * 1024 * 1024;
@@ -112,6 +115,7 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
       return;
     }
     String sequencer = required(record.getS3().getObject().getSequencer(), "object sequencer");
+    log.correlationId = correlationId(bucket, key, sequencer);
 
     Instant eventTime = Instant.ofEpochMilli(record.getEventTime().getMillis());
 
@@ -132,7 +136,7 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
       result = processor.process(new InputStreamReader(in, StandardCharsets.UTF_8), key);
     } catch (RejectedFileException e) {
       // Line 0 means the whole file. An earlier curated result is left in place.
-      writeQuarantine(bucket, key, List.of(new Rejected(0, e.getMessage(), "")), sequencer);
+      writeQuarantine(bucket, key, List.of(new Rejected(0, e.getMessage(), "")), sequencer, log);
       log.outcome = IngestLog.Outcome.REJECTED_FILE;
       log.reason = e.getMessage();
       return;
@@ -141,12 +145,16 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
     }
 
     // Curated goes last: its sequencer marks the event as done, so a crash before it is retried.
-    writeQuarantine(bucket, key, result.rejected(), sequencer);
+    writeQuarantine(bucket, key, result.rejected(), sequencer, log);
+    log.deliveredAt = deliveredAt(eventTime, curated);
     put(
         bucket,
         curatedKey(key),
         toJsonLines(result.valid()),
-        Map.of(SEQUENCER, sequencer, DELIVERED_AT, deliveredAt(eventTime, curated).toString()),
+        Map.of(
+            SEQUENCER, sequencer,
+            DELIVERED_AT, log.deliveredAt.toString(),
+            CORRELATION_ID, log.correlationId),
         curated);
     log.outcome = IngestLog.Outcome.PROCESSED;
     log.validRecords = result.valid().size();
@@ -160,7 +168,11 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
    * has errors, its quarantine file can remain. Always writing the file would close that gap.
    */
   private void writeQuarantine(
-      String bucket, String incomingKey, List<Rejected> rejected, String sequencer) {
+      String bucket,
+      String incomingKey,
+      List<Rejected> rejected,
+      String sequencer,
+      IngestLog log) {
     String key = quarantineKey(incomingKey);
     HeadObjectResponse existing = head(bucket, key);
     boolean newerExists =
@@ -168,7 +180,12 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
     if (newerExists || (existing == null && rejected.isEmpty())) {
       return;
     }
-    put(bucket, key, toJsonLines(rejected), Map.of(SEQUENCER, sequencer), existing);
+    put(
+        bucket,
+        key,
+        toJsonLines(rejected),
+        Map.of(SEQUENCER, sequencer, CORRELATION_ID, log.correlationId),
+        existing);
   }
 
   /**
@@ -181,6 +198,11 @@ public class CatalogFeedHandler implements RequestHandler<S3Event, CatalogFeedHa
       return eventTime;
     }
     return Instant.parse(previous).plusMillis(1);
+  }
+
+  static String correlationId(String bucket, String key, String sequencer) {
+    String version = bucket + "\n" + key + "\n" + sequencer;
+    return UUID.nameUUIDFromBytes(version.getBytes(StandardCharsets.UTF_8)).toString();
   }
 
   static String curatedKey(String incomingKey) {

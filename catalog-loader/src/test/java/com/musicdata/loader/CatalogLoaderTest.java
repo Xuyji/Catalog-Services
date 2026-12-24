@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.musicdata.loader.ImportState.Status;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,10 +12,12 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
@@ -29,6 +32,7 @@ class CatalogLoaderTest {
   private Path files;
   private FakeCatalogApi api;
   private CountDownLatch stop = new CountDownLatch(1);
+  private int workers = 1;
 
   @BeforeEach
   void setUp() throws IOException {
@@ -161,9 +165,45 @@ class CatalogLoaderTest {
     var client = new CatalogApiClient(api.url(), 5, Duration.ofHours(1), stop);
     assertFalse(
         new CatalogLoader(
-                CuratedSource.local(files), client, api.url(), 10, temp.resolve("state"), stop)
+                CuratedSource.local(files), client, api.url(), 10, workers, temp.resolve("state"), stop, log())
             .load());
     assertTrue(state(file).error.contains("asked to stop"), state(file).error);
+  }
+
+  @Test
+  @Timeout(20)
+  void severalWorkersSendAtOnce() throws Exception {
+    Path file = write("a.jsonl", 1, tracks(1, 40));
+    workers = 4;
+    CountDownLatch together = new CountDownLatch(4);
+    api.httpStatus =
+        request -> {
+          together.countDown();
+          try {
+            return together.await(5, TimeUnit.SECONDS) ? 200 : 400; // 400: they came one by one
+          } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+          }
+        };
+    assertTrue(load(5));
+    assertEquals(40, api.stored.size());
+    assertEquals(40, state(file).imported);
+  }
+
+  @Test
+  void progressNeverSkipsAnUnfinishedBatch() throws Exception {
+    Path file = write("a.jsonl", 1, tracks(1, 40));
+    workers = 4;
+    // The second batch never works. Later ones do.
+    api.outcome = id -> id.equals(id(7)) ? "FAILED" : "IMPORTED";
+    assertFalse(load(5));
+    assertEquals(5, state(file).linesDone);
+    assertEquals(5, state(file).imported);
+
+    api.outcome = id -> "IMPORTED";
+    assertTrue(load(5));
+    assertEquals(40, api.stored.size());
+    assertEquals(40, state(file).imported);
   }
 
   @Test
@@ -214,6 +254,58 @@ class CatalogLoaderTest {
   }
 
   @Test
+  void theLogTellsTheStoryOfAnImport() throws Exception {
+    Path file = write("a.jsonl", 1, tracks(1, 6) + "\n{bad");
+    api.httpStatus = request -> request <= 2 ? 200 : 503;
+    assertFalse(load(2));
+    api.httpStatus = request -> 200;
+    assertTrue(load(2));
+
+    ImportState state = state(file);
+    List<JsonNode> starts = events("import_started");
+    assertEquals(List.of(0, 4), starts.stream().map(e -> e.get("afterLine").asInt()).toList());
+    assertEquals("1970-01-02T00:00:00Z", starts.get(0).get("deliveredAt").asText());
+    assertEquals(3, events("batch_done").size());
+    JsonNode retry = events("batch_retry").get(0);
+    assertEquals(5, retry.get("firstLine").asInt());
+    assertEquals("HTTP 503", retry.get("reason").asText());
+
+    List<JsonNode> ends = events("import_finished");
+    assertEquals(List.of("FAILED", "COMPLETED"), ends.stream().map(e -> e.get("outcome").asText()).toList());
+    assertEquals(6, ends.get(1).get("imported").asInt(), "of the whole import");
+    // The metrics add up over the runs of one import.
+    for (var expected :
+        Map.of("RecordsImported", 6, "RecordsRefused", 1, "ImportFailures", 1, "BatchRetries", 1)
+            .entrySet()) {
+      int sum = ends.stream().mapToInt(e -> e.get(expected.getKey()).asInt()).sum();
+      assertEquals(expected.getValue(), sum, expected.getKey());
+    }
+
+    // Both ids are on every line, and the API got them.
+    for (String name : List.of("import_started", "batch_done", "batch_retry", "import_finished")) {
+      for (JsonNode event : events(name)) {
+        assertEquals(state.correlationId, event.get("correlationId").asText());
+        assertEquals(state.importId, event.get("importId").asText());
+      }
+    }
+    assertEquals(Set.of(state.correlationId + " " + state.importId), Set.copyOf(api.ids));
+  }
+
+  @Test
+  void beingStoppedIsNotAFailure() throws Exception {
+    write("a.jsonl", 1, tracks(1, 6));
+    api.httpStatus =
+        request -> {
+          stop.countDown();
+          return 200;
+        };
+    assertFalse(load(2));
+    JsonNode end = events("import_finished").get(0);
+    assertEquals("STOPPED", end.get("outcome").asText());
+    assertEquals(0, end.get("ImportFailures").asInt());
+  }
+
+  @Test
   void aSecondCatalogGetsItsOwnImport() throws Exception {
     write("a.jsonl", 1, tracks(1, 2));
     load(10);
@@ -231,6 +323,7 @@ class CatalogLoaderTest {
     assertEquals(2, run(file, "--batch-size", "501"));
     assertEquals(2, run(file, "--batch-size"));
     assertEquals(2, run(file, "--unknown"));
+    assertEquals(2, run(file, "--workers", "0"));
     assertEquals(2, run(file, "--api", "not a url"));
     assertEquals(2, run("s3://"));
   }
@@ -241,7 +334,7 @@ class CatalogLoaderTest {
     String state = temp.resolve("state").toString();
     assertEquals(
         0,
-        run(file, "--api", api.url() + "/", "--batch-size", "2", "--state-dir", state));
+        run(file, "--api", api.url() + "/", "--batch-size", "2", "--workers", "1", "--state-dir", state));
     assertEquals(List.of(2, 2, 1), api.batchSizes);
   }
 
@@ -256,8 +349,23 @@ class CatalogLoaderTest {
   private boolean load(int batchSize, String url) throws Exception {
     CatalogApiClient client = new CatalogApiClient(url, 2, Duration.ofMillis(1), stop);
     return new CatalogLoader(
-            CuratedSource.local(files), client, url, batchSize, temp.resolve("state"), stop)
+            CuratedSource.local(files), client, url, batchSize, workers, temp.resolve("state"), stop, log())
         .load();
+  }
+
+  private EventLog log() throws IOException {
+    return new EventLog(Files.createDirectories(temp.resolve("state")), null, null);
+  }
+
+  private List<JsonNode> events(String event) throws IOException {
+    List<JsonNode> found = new ArrayList<>();
+    for (String line : Files.readAllLines(temp.resolve("state/events.jsonl"))) {
+      JsonNode json = CuratedTrack.MAPPER.readTree(line);
+      if (json.path("event").asText().equals(event)) {
+        found.add(json);
+      }
+    }
+    return found;
   }
 
   private ImportState state(Path file) throws IOException {

@@ -1,0 +1,53 @@
+{"id": "profile", "workers": 1, "version": "before", "records": 20000, "batch": 100, "exit_code": 0, "seconds": 46.533, "records_per_s": 429.8, "api": {"requests": 200, "requests_per_s": 4.4, "tracks_per_s": 440.0, "p50_ms": 176.081, "p95_ms": 493.093, "p99_ms": 892.886, "not_200": 0}, "function_seconds": null, "imported": 20000, "failed_or_rejected": 0, "retried_tracks": 0, "retry_percent": 0.0, "recovery": null, "usage": {"api": {"cpu_cores": 0.67, "cpu_seconds": 30.4, "peak_memory_mb": 939}, "cassandra": {"cpu_cores": 0.98, "cpu_seconds": 44.5, "peak_memory_mb": 1501}, "loader": {"cpu_cores": 0.06, "cpu_seconds": 2.8, "peak_memory_mb": 259}, "machine": {"busy_percent": 44.4, "iowait_percent": 0.1, "steal_percent": 0.0}}, "cassandra": {"gc_ms": 214, "requests": {"Read": {"count": 100000, "mean_us": 56, "timeouts": 0, "p50_us": 50, "p95_us": 103, "p99_us": 179}, "Write": {"count": 40000, "mean_us": 115, "timeouts": 0, "p50_us": 103, "p95_us": 215, "p99_us": 535}, "CASWrite": {"count": 20000, "mean_us": 321, "timeouts": 0, "p50_us": 310, "p95_us": 642, "p99_us": 1597}}, "table_writes": {"music_catalog.artist_rows_by_track": 20000, "music_catalog.artists": 20000, "music_catalog.tracks": 20000, "music_catalog.tracks_by_artist": 20000, "music_catalog.tracks_by_isrc": 20000, "system.batches": 40000, "system.paxos": 60000}, "writes_per_record": 10.0, "flushed_bytes": 11092228, "compacted_bytes": 0, "disk_bytes": 48852992, "disk_bytes_per_input_byte": 10.48}}
+Request threads: time waiting, by line of this project (ms): total 34668
+  26.0%        9022  service.CatalogService.claimIsrc:175
+  21.9%        7604  service.CatalogService.write:124
+  21.9%        7593  service.CatalogService.stored:205
+  10.3%        3586  service.CatalogService.importTrack:101
+  10.2%        3541  service.CatalogService.write:131
+   9.6%        3322  service.CatalogService.trackIdByIsrc:186
+
+CPU samples, by thread: total 301
+  62.1%         187  http-nio-exec
+  19.3%          58  main
+  12.6%          38  s-io
+   2.3%           7  background-preinit
+   2.3%           7  s-admin
+   0.3%           1  s-timer
+   0.3%           1  Catalina-utility
+   0.3%           1  http-nio-Acceptor
+   0.3%           1  Thread
+
+CPU samples, by line of this project: total 301
+  32.9%          99  (not in this project's code)
+  16.3%          49  CatalogApplication.main:12
+  10.0%          30  service.CatalogService.write:124
+   7.6%          23  service.CatalogService.write:131
+   7.3%          22  web.TrackImportController.importOne:90
+   5.3%          16  service.CatalogService.claimIsrc:175
+   4.3%          13  web.TrackImportController.importOne:107
+   3.7%          11  web.TrackImportController.importOne:98
+   3.3%          10  service.CatalogService.trackIdByIsrc:186
+   2.7%           8  service.CatalogService.importTrack:101
+   1.7%           5  service.CatalogService.stored:205
+   1.0%           3  model.Track_Accessor_1th887.getProperty:-1
+   0.7%           2  web.TrackImportController.importOne:87
+   0.7%           2  web.TrackRequest.toTrack:32
+   0.3%           1  web.TrackImportController.importTracks:77
+
+CPU samples, by method: total 301
+   3.3%          10  java.util.concurrent.ConcurrentHashMap.get
+   2.3%           7  java.util.HashMap.getNode
+   1.7%           5  org.springframework.data.util.CustomCollections$SearchableTypes.isOneOf
+   1.3%           4  io.netty.channel.nio.NioEventLoop.run
+   1.3%           4  java.lang.StringLatin1.hashCode
+   1.0%           3  org.springframework.util.ConcurrentReferenceHashMap$Segment.findInChain
+   1.0%           3  java.util.concurrent.ConcurrentHashMap.putVal
+   1.0%           3  java.lang.Class.getName
+   1.0%           3  org.springframework.util.ObjectUtils.nullSafeEquals
+   0.7%           2  java.lang.invoke.LambdaForm$MH+0x00007f1c60881800.2054923192.invoke_MT
+   0.7%           2  java.lang.String.equalsIgnoreCase
+   0.7%           2  com.fasterxml.jackson.databind.node.NodeCursor$ObjectCursor.nextToken
+   0.7%           2  io.netty.channel.nio.AbstractNioByteChannel.clearOpWrite
+   0.7%           2  java.lang.AbstractStringBuilder.append
+   0.7%           2  org.springframework.data.cassandra.core.convert.MappingCassandraConverter.writeInternal
