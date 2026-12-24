@@ -94,8 +94,9 @@ and two labels can use the same file name.
 | S3 or permission errors | Retried twice by Lambda, then the event goes to an SQS queue for 14 days |
 
 **Infrastructure** ([`template.yaml`](catalog-ingest-lambda/template.yaml), AWS SAM): a private, encrypted bucket that
-refuses plain HTTP; a function that can read `incoming/`, read and write `curated/` and `quarantine/`, and
-list the bucket; the failure queue; 14-day logs; and two alarms, which show in the console and notify nobody.
+refuses plain HTTP; a function whose role can read `incoming/`, read and write `curated/` and `quarantine/`,
+list the bucket, and write to its own log group and failure queue; and two alarms, which show in the console and
+notify nobody. There are `dev` and `prod` settings, with tags on every resource that supports them and logs that expire.
 It cannot trigger itself: the trigger covers only `incoming/`, where the function has no write permission.
 
 **Logs and metrics:** one JSON line per file with the outcome, counts, size, duration and any error. CloudWatch
@@ -124,16 +125,17 @@ before use.
 
 ```bash
 kubectl apply -k k8s/                                   # APIs: Deployment + Service + HPA
-cd catalog-ingest-lambda                                # Lambda, bucket, trigger, queue and alarms
-sam deploy --parameter-overrides BucketName=<a globally unique name>   # after ./gradlew build
 ```
+
+For the ingestion function, [`DEPLOY.md`](catalog-ingest-lambda/DEPLOY.md) covers deploying to AWS, checking the
+result and removing everything.
 
 ## Tests
 
 ```
 charts-api             7 tests  ranking + tie-breaks, cache hit behaviour, input validation (400s), date math, config file loads
 catalog-api            5 tests  MockMvc: 200/404 ProblemDetail, validation rejects bad ISRC, bounded limits
-catalog-ingest-lambda  48 tests  see below
+catalog-ingest-lambda  49 tests  see below
 ```
 
 | `catalog-ingest-lambda` tests | What is real | What is simulated |
@@ -142,7 +144,7 @@ catalog-ingest-lambda  48 tests  see below
 | `CatalogFeedHandlerTest` | The handler: duplicates, late events, races, failures, limits, logs | S3 is an in-memory map |
 | `LambdaEventTest` | AWS's own library for reading events and writing results | Lambda itself |
 | `S3IntegrationTest` | The AWS SDK client over HTTP | The server is S3Mock on this machine, not AWS |
-| `TemplateTest` | `template.yaml`: private bucket, permissions, trigger, retries | Not deployed. CI also runs `sam validate --lint` |
+| `TemplateTest` | `template.yaml`: private bucket, exact permissions, trigger, retries, environments | Not deployed. CI also runs `sam validate --lint` |
 
 **Only a real deployment can check** the S3 trigger, IAM permissions, Lambda's retries and failure queue, SnapStart, and
 whether CloudWatch receives the logs, metrics and alarms. None of that has been done yet.

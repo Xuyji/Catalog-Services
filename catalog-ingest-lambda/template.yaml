@@ -1,13 +1,22 @@
-# AWS SAM template. From the repository root:
-#   ./gradlew build && cd catalog-ingest-lambda && sam deploy --parameter-overrides BucketName=<name>
+# AWS SAM template. DEPLOY.md has the commands; samconfig.toml holds each environment's settings and tags.
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: Validates and normalizes label catalog deliveries dropped into S3.
 
 Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, prod]
   BucketName:
     Type: String
     Description: Bucket to create (globally unique). Label deliveries go under incoming/
+
+Mappings:
+  Settings:
+    dev:
+      LogDays: 7
+    prod:
+      LogDays: 30
 
 Resources:
   CatalogBucket:
@@ -55,11 +64,57 @@ Resources:
   IngestLogs:
     Type: AWS::Logs::LogGroup
     Properties:
-      RetentionInDays: 14
+      RetentionInDays: !FindInMap [Settings, !Ref Environment, LogDays]
+
+  # Written out because SAM's generated role may write to every log group in the account.
+  # The S3 ARNs use the name parameter, not the bucket: the bucket's trigger already depends on the
+  # function and so on this role, and a reference back would be circular.
+  IngestRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ingest
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadDeliveries
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${BucketName}/incoming/*
+              - Sid: WriteResults   # GetObject: conditional writes compare the existing object
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource:
+                  - !Sub arn:${AWS::Partition}:s3:::${BucketName}/curated/*
+                  - !Sub arn:${AWS::Partition}:s3:::${BucketName}/quarantine/*
+              - Sid: TellMissingFromForbidden   # without it S3 answers 403, not 404, for a missing key
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:${AWS::Partition}:s3:::${BucketName}
+              - Sid: WriteLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt IngestLogs.Arn
+              - Sid: KeepFailedEvents
+                Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt FailedDeliveries.Arn
 
   CatalogIngestFunction:
     Type: AWS::Serverless::Function
     Properties:
+      Role: !GetAtt IngestRole.Arn
       Handler: com.musicdata.ingest.CatalogFeedHandler::handleRequest
       Runtime: java17
       CodeUri: build/distributions/catalog-ingest-lambda.zip
@@ -77,27 +132,6 @@ Resources:
           OnFailure:
             Type: SQS
             Destination: !GetAtt FailedDeliveries.Arn
-      # The ARNs use the name parameter, not the bucket: the bucket's trigger already depends on the
-      # function, so a reference back would be circular.
-      Policies:
-        - Version: "2012-10-17"
-          Statement:
-            - Sid: ReadDeliveries
-              Effect: Allow
-              Action: s3:GetObject
-              Resource: !Sub arn:${AWS::Partition}:s3:::${BucketName}/incoming/*
-            - Sid: WriteResults   # GetObject: conditional writes compare the existing object
-              Effect: Allow
-              Action:
-                - s3:GetObject
-                - s3:PutObject
-              Resource:
-                - !Sub arn:${AWS::Partition}:s3:::${BucketName}/curated/*
-                - !Sub arn:${AWS::Partition}:s3:::${BucketName}/quarantine/*
-            - Sid: TellMissingFromForbidden   # without it S3 answers 403, not 404, for a missing key
-              Effect: Allow
-              Action: s3:ListBucket
-              Resource: !Sub arn:${AWS::Partition}:s3:::${BucketName}
       Events:
         Delivery:
           Type: S3

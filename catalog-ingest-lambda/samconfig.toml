@@ -1,8 +1,21 @@
 version = 0.1
 
-[default.deploy.parameters]
-stack_name = "catalog-ingest"
+# Choose one with: sam deploy --config-env dev
+# The bucket name is given on the command line, so it is not published here.
+# The tags reach every resource in the stack that supports tags.
+
+[dev.deploy.parameters]
+stack_name = "catalog-ingest-dev"
 region = "us-east-1"
 resolve_s3 = true
 capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
+tags = "Project=catalog-services Environment=dev ManagedBy=sam"
+
+[prod.deploy.parameters]
+stack_name = "catalog-ingest-prod"
+region = "us-east-1"
+resolve_s3 = true
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+tags = "Project=catalog-services Environment=prod ManagedBy=sam"

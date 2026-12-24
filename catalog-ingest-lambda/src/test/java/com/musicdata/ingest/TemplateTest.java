@@ -10,23 +10,27 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /** Safety properties of template.yaml. CI also runs {@code sam validate --lint}. */
 class TemplateTest {
 
+  private static JsonNode template;
   private static JsonNode resources;
   private static JsonNode function;
 
   @BeforeAll
   static void load() throws IOException {
     // The YAML reader ignores CloudFormation tags, so "!Sub x" reads as "x".
-    resources =
-        new ObjectMapper(new YAMLFactory()).readTree(new File("template.yaml")).get("Resources");
+    template = new ObjectMapper(new YAMLFactory()).readTree(new File("template.yaml"));
+    resources = template.get("Resources");
     function = resources.at("/CatalogIngestFunction/Properties");
   }
 
@@ -63,16 +67,47 @@ class TemplateTest {
     }
   }
 
+  /** The complete list: any added action or wider resource fails here. */
   @Test
-  void permissionsAreLimitedToThreeActionsOnThisBucket() {
-    assertEquals(3, statements().size());
+  void roleAllowsExactlyTheseActions() {
+    String bucket = "arn:${AWS::Partition}:s3:::${BucketName}";
+    Set<String> granted = new TreeSet<>();
     for (JsonNode statement : statements()) {
-      assertTrue(
-          Set.of("s3:GetObject", "s3:PutObject", "s3:ListBucket")
-              .containsAll(strings(statement.get("Action"))));
-      for (String resource : strings(statement.get("Resource"))) {
-        assertTrue(resource.startsWith("arn:${AWS::Partition}:s3:::${BucketName}"), resource);
+      for (String action : strings(statement.get("Action"))) {
+        for (String resource : strings(statement.get("Resource"))) {
+          granted.add(action + " " + resource);
+        }
       }
+    }
+    assertEquals(
+        new TreeSet<>(
+            Set.of(
+                "s3:GetObject " + bucket + "/incoming/*",
+                "s3:GetObject " + bucket + "/curated/*",
+                "s3:PutObject " + bucket + "/curated/*",
+                "s3:GetObject " + bucket + "/quarantine/*",
+                "s3:PutObject " + bucket + "/quarantine/*",
+                "s3:ListBucket " + bucket,
+                "logs:CreateLogStream IngestLogs.Arn",
+                "logs:PutLogEvents IngestLogs.Arn",
+                "sqs:SendMessage FailedDeliveries.Arn")),
+        granted);
+    assertEquals("IngestRole.Arn", function.get("Role").asText());
+    assertFalse(resources.at("/IngestRole/Properties").has("ManagedPolicyArns"));
+  }
+
+  @Test
+  void eachEnvironmentHasItsOwnStackAndTags() throws IOException {
+    String config = Files.readString(Path.of("samconfig.toml"));
+    JsonNode allowed = template.at("/Parameters/Environment/AllowedValues");
+    assertEquals(2, allowed.size());
+    for (JsonNode environment : allowed) {
+      String name = environment.asText();
+      int days = template.at("/Mappings/Settings/" + name + "/LogDays").asInt();
+      assertTrue(days > 0 && days <= 30, name);
+      assertTrue(config.contains("[" + name + ".deploy.parameters]"));
+      assertTrue(config.contains("stack_name = \"catalog-ingest-" + name + "\""));
+      assertTrue(config.contains("Project=catalog-services Environment=" + name + " "));
     }
   }
 
@@ -103,14 +138,13 @@ class TemplateTest {
       assertFalse(resource.get("Type").asText().startsWith("AWS::KMS"));
     }
     assertTrue(alarms <= 10);
-    assertTrue(resources.at("/IngestLogs/Properties/RetentionInDays").asInt() <= 30);
     // New accounts can have a concurrency limit too low to reserve any of it.
     assertFalse(function.has("ReservedConcurrentExecutions"));
     assertFalse(function.has("ProvisionedConcurrencyConfig"));
   }
 
   private static JsonNode statements() {
-    return function.at("/Policies/0/Statement");
+    return resources.at("/IngestRole/Properties/Policies/0/PolicyDocument/Statement");
   }
 
   private static List<String> strings(JsonNode oneOrMany) {
