@@ -14,17 +14,17 @@ Everything here runs from a clean clone, without an AWS account. S3 is always a 
 
 ## Results
 
-All tests pass. These are the results of [CI run 51515861595](https://github.com/Xuyji/Catalog-Services/actions/runs/51515861595) on 24 December 2026,
+All tests pass. These are the results of [CI run 51619581388](https://github.com/Xuyji/Catalog-Services/actions/runs/51619581388) on 24 December 2026,
 from a clean clone on a GitHub machine:
 
 | Test | Result | Time |
 |---|---|---|
-| Unit and contract tests, with the build | 131 of 131 passed. One more was added since | 49 s |
-| Tests with a real Cassandra | 22 of 22 passed | 3 min 26 s |
+| Unit and contract tests, with the build | 137 of 137 passed | 71 s |
+| Tests with a real Cassandra | 23 of 23 passed | 3 min 6 s |
 | The whole pipeline | 10 of 10 steps passed | 5 min |
-| An import of 5,000 tracks that is stopped, killed, and loses Cassandra and the API | Finished, with every track stored | 87 s |
-| Ten files, each given to two workers at the same moment | Always one correct result. In 6 of 10, S3Mock refused the second write. In the other 4, both wrote the same content | 3 s |
-| AWS template, scripts and alert rules | All passed | 25 s |
+| An import of 5,000 tracks that is stopped, killed, and loses Cassandra and the API | Finished, with every track stored | 73 s |
+| Ten files, each given to two workers at the same moment | Always one correct result. In 8 of 10, S3Mock refused the second write. In the other 2, both wrote the same content | 2 s |
+| AWS template, scripts and alert rules | All passed | 24 s |
 
 **On real AWS,** only the ingestion function was tested, once, for version 1.0.0. The results are [in the README](README.md#aws-execution-evidence).
 [A larger test](catalog-ingest-lambda/AWS-TEST.md) is planned but has not been run.
