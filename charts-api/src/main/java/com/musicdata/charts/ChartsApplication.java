@@ -17,7 +17,7 @@ import java.time.Clock;
  * Charts API (Dropwizard): serves real-time trending charts, daily charts and per-track play-count
  * history from the Cassandra tables written by the streaming and batch pipelines.
  *
- * <pre>java -jar charts-api-1.0.0-all.jar server config.yml</pre>
+ * <pre>java -jar charts-api-1.1.0-all.jar server config.yml</pre>
  */
 public class ChartsApplication extends Application<ChartsConfiguration> {
 
