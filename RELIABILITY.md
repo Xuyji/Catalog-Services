@@ -36,7 +36,7 @@ They hold while Cassandra's quorum reads and writes work and computers' clocks a
 | Failure | What happens | Tested |
 |---|---|---|
 | Lambda runs an event twice | The second run is skipped | Unit, CI, AWS |
-| Two workers process one file at the same moment | One wins. The other fails without changing the result, and its retry is skipped | Unit, CI (two function containers, 10 files) |
+| Two workers process one file at the same moment | One wins. The other fails without changing the result, and its retry is skipped | Unit, CI (two function containers, 10 files). S3Mock sometimes lets both write the same content, since it seems to check and write in two steps. S3 documents that only one write succeeds |
 | Events arrive out of order | The older one is skipped | Unit |
 | An event keeps failing | It goes to the failure queue after 3 tries. [`redrive-failed.sh`](catalog-ingest-lambda/redrive-failed.sh) sends it again | Queue: AWS. Script: only with a stand-in for the AWS CLI |
 | Cassandra hangs briefly | The loader waits and tries again by itself | CI (4 seconds) |

@@ -21,6 +21,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.IntFunction;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -51,6 +52,7 @@ class CatalogCassandraTest {
   @Autowired TrackByIsrcRepository tracksByIsrc;
 
   @BeforeEach
+  @AfterEach
   void emptyTheCatalog() {
     for (Class<?> table :
         List.of(
