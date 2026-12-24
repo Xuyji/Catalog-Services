@@ -15,7 +15,7 @@ dependencies {
         exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
     }
     implementation 'software.amazon.awssdk:url-connection-client'
-    implementation 'com.fasterxml.jackson.core:jackson-databind:2.19.4'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.21.10'
 
     // The tests read files written by the real ingestion code.
     testImplementation project(':catalog-ingest-lambda')

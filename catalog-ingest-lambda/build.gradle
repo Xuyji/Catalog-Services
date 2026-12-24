@@ -8,13 +8,13 @@ dependencies {
         exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
     }
     implementation 'software.amazon.awssdk:url-connection-client'
-    implementation 'com.fasterxml.jackson.core:jackson-databind:2.19.4'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.21.10'
 
     // Deserializes events the way the Lambda runtime does.
     testImplementation 'com.amazonaws:aws-lambda-java-serialization:1.5.0'
     // A local S3 server, so the real SDK client is tested over HTTP. Not AWS.
     testImplementation 'com.adobe.testing:s3mock-junit5:4.12.4'
-    testImplementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.19.4'
+    testImplementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.21.10'
 }
 
 // Deployment package in the layout AWS Lambda expects: classes at the root, dependencies in lib/.
