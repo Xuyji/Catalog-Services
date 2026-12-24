@@ -139,11 +139,11 @@ On one GitHub machine with 4 processors, shared by the loader, the API and a sin
 
 | | Result |
 |---|---|
-| 10,000 new tracks | 2,271 per second. Sending one batch at a time, as before: 426 |
-| 1,000,000 new tracks | 7 minutes |
+| 10,000 new tracks | 2,520 per second. Sending one batch at a time, as before: 480 |
+| 1,000,000 new tracks | 6 minutes |
 | Records that failed in 57 imports, 9 of them with a crash or an outage | 0 of 2,019,000 |
 
-**This is not AWS and not production.** [benchmark/](benchmark/README.md) has all results, including reads that became slower, the method and the raw data.
+**This is not AWS and not production.** [benchmark/](benchmark/README.md) has all results, the method and the raw data.
 
 ## Security decisions
 
