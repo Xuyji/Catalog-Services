@@ -18,7 +18,7 @@ This is a portfolio project with sample data and no production users.
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     Label([Label]) -->|JSON Lines file| IN
     subgraph AWS [AWS, defined in one SAM template]
         subgraph Bucket [Private, encrypted S3 bucket]
