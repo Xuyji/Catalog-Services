@@ -74,6 +74,8 @@ no import is running. It reads every row, so it suits a catalog of this size and
   changes that track, even if it is loaded later. A file delivered after the edit does.
 - **`PUT` can still store a second track with the same ISRC**, as before. The check reports it.
 - **A write that dies partway can leave a claimed ISRC or an extra list row** until it is retried or repaired.
+- **Simultaneous writes that give one track different ISRCs** can leave an ISRC reserved that the track no longer uses, or free one that it
+  does use. Only direct API calls can do this, not the loader. The check finds and repairs both.
 - **A track missing from a corrected file stays in the catalog.** Nothing is ever deleted.
 - **Tracks saved before this version** claim their ISRC the next time they are saved, or when the repair runs.
 - **Local files use their modified time** as the delivery time, so copying or touching an old file makes it new.

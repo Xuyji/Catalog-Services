@@ -1,6 +1,7 @@
 package com.musicdata.loader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.adobe.testing.s3mock.junit5.S3MockExtension;
@@ -68,6 +69,13 @@ class S3SourceTest {
             .content()
             .read()
             .deliveredAt());
+
+    // The same content delivered again is a new version. S3 keeps whole seconds.
+    Thread.sleep(1100);
+    put("curated/catalog/b.jsonl", "two");
+    assertNotEquals(
+        one.get(0).version(),
+        CuratedSource.s3(s3, "s3://catalog/curated/catalog/b.jsonl").list().get(0).version());
 
     put("curated/catalog/b.jsonl", "replaced");
     assertThrows(S3Exception.class, () -> read(one.get(0)));

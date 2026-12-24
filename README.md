@@ -19,35 +19,33 @@ This is a portfolio project with sample data and no production users.
 ## Architecture
 
 ```mermaid
-flowchart TB
-    Label([Label]) -->|JSON Lines file| IN
-    subgraph AWS [AWS, defined in one SAM template]
-        subgraph Bucket [Private, encrypted S3 bucket]
-            IN[incoming/]
-            CUR[curated/]
-            Q[quarantine/]
-        end
-        IN -->|ObjectCreated event| FN[Lambda<br/>Java 17, SnapStart]
-        FN -->|clean tracks| CUR
-        FN -->|bad lines and reasons| Q
-        FN -.->|after 3 failed attempts| DLQ[SQS failure queue]
-        FN -->|one JSON line per file| CW[CloudWatch<br/>logs, metrics, alarms]
-        DLQ -.-> CW
-    end
-```
-
-The two APIs are separate and do not run on AWS:
-
-```mermaid
 flowchart LR
-    Client([Client]) -->|charts| CH[charts-api<br/>Dropwizard, Caffeine]
-    Client -->|tracks| CA[catalog-api<br/>Spring Boot]
-    CH --> CS[(Cassandra<br/>music_analytics)]
-    CA --> CC[(Cassandra<br/>music_catalog)]
-    P[Streaming-Pipeline<br/>Spark, Flink] --> CS
-    CUR[curated/ in S3<br/>or local files] --> LD[catalog-loader]
-    LD -->|batches| CA
+    Label([Label]) -->|file| S3I[S3<br/>incoming/]
+    subgraph AWS
+        S3I --> FN[Lambda<br/>checks and cleans]
+        FN --> S3C[S3<br/>curated/]
+        FN -->|bad lines| S3Q[S3<br/>quarantine/]
+    end
+    S3C --> LD[catalog-loader]
+    LD -->|batches| CA[catalog-api<br/>Spring Boot]
+    CA --> C1[(Cassandra)]
+    SP[Streaming-Pipeline] --> C2[(Cassandra)] --> CH[charts-api<br/>Dropwizard]
 ```
+
+Only the part marked AWS has run on AWS. The rest runs in Docker. The two have not been run together on AWS.
+
+| Read about | Page |
+|---|---|
+| The full diagram, the data flow, and why it is built this way | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Requests, answers and errors | [API.md](API.md), with [examples that the tests use](contracts/README.md) |
+| Database design | [cassandra/](cassandra/README.md) |
+| Guarantees, and what happens when something fails | [RELIABILITY.md](RELIABILITY.md) |
+| Speed | [benchmark/](benchmark/README.md) |
+| Logs, metrics and alarms | [monitoring/](monitoring/README.md) |
+| Security | [SECURITY.md](SECURITY.md) |
+| Tests, their results, and how to repeat them | [TESTING.md](TESTING.md) |
+| Deploying to AWS, cost, removal | [DEPLOY.md](catalog-ingest-lambda/DEPLOY.md), and [the plan for a larger AWS test](catalog-ingest-lambda/AWS-TEST.md) that has not been run |
+| Changes | [CHANGELOG.md](CHANGELOG.md) |
 
 **Stack:** Java 17 · AWS Lambda, S3, SQS, CloudWatch, IAM, SAM · Spring Boot · Dropwizard · Cassandra · Docker ·
 Gradle · GitHub Actions. Kubernetes manifests are included but have never been run.
@@ -135,6 +133,18 @@ The loader uses a new endpoint, `POST /v1/tracks/batch`, which takes up to 500 t
 `IMPORTED`, `STALE`, `DUPLICATE`, `INVALID` or `FAILED`. The existing endpoints are unchanged. Two new tables find
 duplicates and leftovers, so run `cassandra/catalog-schema.cql` again before upgrading an existing database.
 
+## Performance
+
+On one GitHub machine with 4 processors, shared by the loader, the API and a single Cassandra node:
+
+| | Result |
+|---|---|
+| 10,000 new tracks | 2,520 per second. Sending one batch at a time, as before: 480 |
+| 1,000,000 new tracks | 6 minutes |
+| Records that failed in 57 imports, 9 of them with a crash or an outage | 0 of 2,019,000 |
+
+**This is not AWS and not production.** [benchmark/](benchmark/README.md) has all results, the method and the raw data.
+
 ## Security decisions
 
 | Decision | Why |
@@ -209,8 +219,8 @@ free allowances.
 
 | Command | Runs |
 |---|---|
-| `./gradlew build` | 131 unit and contract tests. Needs only JDK 17 |
-| `./gradlew integrationTest` | 22 tests against a real Cassandra. Needs Docker |
+| `./gradlew build` | 137 unit and contract tests. Needs only JDK 17 |
+| `./gradlew integrationTest` | 23 tests against a real Cassandra. Needs Docker |
 | `e2e/run.sh` | The whole pipeline, from a file in S3Mock to rows in Cassandra, with failures caused on purpose |
 
 [CI](.github/workflows/ci.yml) runs all of them on every pull request. A separate check fails if a change makes imports more than
@@ -270,6 +280,8 @@ curl localhost:8090/v1/artists/a00001/tracks
 ## Limitations
 
 - The function has run on AWS only in a short test with small sample files. It has not run under load, and `prod` was never deployed.
+- **The whole pipeline has never run on AWS at once.** The function has. The loader, the APIs and Cassandra have only run in Docker.
+- **A larger AWS test is [planned](catalog-ingest-lambda/AWS-TEST.md) but has not been run.**
 - The Kubernetes manifests have not been run anywhere.
 - The loader has not been run against a real AWS bucket, only against S3Mock.
 - Artist ids come from names, so two artists with the same name share one, and two spellings of one artist get two.
@@ -277,7 +289,7 @@ curl localhost:8090/v1/artists/a00001/tracks
 - The CloudWatch dashboard, five of the seven alarms and their emails have never been deployed. The other two went off as expected on AWS.
 - [RELIABILITY.md](RELIABILITY.md#limits) lists the limits on consistency.
 - Each file is held in memory, which is why the limit is 20 MB.
-- The APIs have no authentication, and Cassandra runs as a single node.
+- The APIs have no authentication or TLS ([SECURITY.md](SECURITY.md)), and Cassandra runs as a single node.
 
 ## License
 

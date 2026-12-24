@@ -1,5 +1,6 @@
 package com.musicdata.loader;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -47,13 +48,20 @@ final class ImportState {
     }
   }
 
-  /** The saved progress, or a new start if there is none or the file has changed since. */
+  /**
+   * The saved progress, or a new start if there is none or the file has changed since. Progress that
+   * cannot be read, such as after a power cut, also means a new start: importing again is safe.
+   */
   static ImportState load(Path dir, CuratedSource.Item item, String api) throws IOException {
     Path file = file(dir, item.name(), api);
     if (Files.exists(file)) {
-      ImportState saved = CuratedTrack.MAPPER.readValue(file.toFile(), ImportState.class);
-      if (item.version().equals(saved.version)) {
-        return saved;
+      try {
+        ImportState saved = CuratedTrack.MAPPER.readValue(file.toFile(), ImportState.class);
+        if (saved != null && item.version().equals(saved.version)) {
+          return saved;
+        }
+      } catch (JsonProcessingException e) {
+        System.err.println(item.name() + ": the saved progress is damaged, starting again");
       }
     }
     ImportState fresh = new ImportState();

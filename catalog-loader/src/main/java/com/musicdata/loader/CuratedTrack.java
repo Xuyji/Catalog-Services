@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  * Turns one line of a curated file into one item of catalog-api's {@code POST /v1/tracks/batch}.
  *
  * <p>The ingestion function has already checked these files, but a file can also be local or edited
- * by hand, so every rule of the API is checked again here.
+ * by hand, so the main rules are checked again here. The API checks all of them.
  */
 final class CuratedTrack {
 

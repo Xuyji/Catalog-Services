@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -33,7 +33,7 @@ class LogTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   @Autowired MockMvc mvc;
-  @MockBean CatalogService catalog;
+  @MockitoBean CatalogService catalog;
 
   @Test
   void aBatchIsLoggedWithTheIdsOfItsImport(CapturedOutput output) throws Exception {

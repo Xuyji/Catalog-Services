@@ -114,6 +114,30 @@ class CatalogLoaderTest {
   }
 
   @Test
+  void aDamagedProgressFileOnlyRestartsItsOwnFile() throws Exception {
+    Path damaged = write("a.jsonl", 1, tracks(1, 2));
+    assertTrue(load(10));
+    Path progress =
+        ImportState.file(temp.resolve("state"), damaged.toRealPath().toString(), api.url());
+    int day = 2;
+    for (String content : List.of("", "null", "{\"source\":", "{\"fromALaterVersion\":1}")) {
+      Files.writeString(progress, content);
+      Path other = write("b.jsonl", day++, tracks(3, 3));
+      assertTrue(load(10), content);
+      assertEquals(2, state(damaged).imported, content);
+      assertEquals(Status.COMPLETED, state(other).status, content);
+    }
+  }
+
+  @Test
+  void aBusyApiIsTriedAgain() throws Exception {
+    Path file = write("a.jsonl", 1, tracks(1, 2));
+    api.httpStatus = request -> request == 1 ? 429 : 200;
+    assertTrue(load(2));
+    assertEquals(2, state(file).imported);
+  }
+
+  @Test
   void aFailedFileDoesNotHoldUpTheOthersOrReplaceThemLater() throws Exception {
     Path older = write("b-older.jsonl", 1, track(1, "old title"));
     write("a-newer.jsonl", 2, track(1, "new title"));

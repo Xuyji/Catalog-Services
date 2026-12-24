@@ -19,10 +19,11 @@ import com.musicdata.catalog.service.ImportResult.Status;
 import com.musicdata.catalog.web.TrackImportController;
 import java.time.Instant;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -35,7 +36,7 @@ class TrackImportControllerTest {
   private static final ImportResult IMPORTED = new ImportResult(Status.IMPORTED, null);
 
   @Autowired MockMvc mvc;
-  @MockBean CatalogService catalog;
+  @MockitoBean CatalogService catalog;
 
   @Test
   void eachTrackGetsItsOwnResultInOrder() throws Exception {
@@ -83,6 +84,22 @@ class TrackImportControllerTest {
         .andExpect(jsonPath("$.results[0].status").value("IMPORTED"))
         .andExpect(jsonPath("$.results[49].status").value("FAILED"));
     verify(catalog, times(4)).importTrack(any(), any(), any());
+  }
+
+  @Test
+  void occasionalErrorsDoNotStopTheBatch() throws Exception {
+    AtomicInteger call = new AtomicInteger();
+    when(catalog.importTrack(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              if (call.incrementAndGet() % 2 == 0) {
+                throw new DataAccessResourceFailureException("down");
+              }
+              return IMPORTED;
+            });
+    send(Collections.nCopies(20, track("t-1", "USRC17607839", "2026-09-01")).toArray(String[]::new))
+        .andExpect(jsonPath("$.results[18].status").value("IMPORTED"));
+    verify(catalog, times(20)).importTrack(any(), any(), any());
   }
 
   @Test

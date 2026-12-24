@@ -24,7 +24,7 @@ import org.springframework.stereotype.Component;
  * Compares {@code tracks} with its two copies and prints every difference. With {@code --repair} it
  * also corrects them: {@code tracks} is the truth. Runs instead of the web server:
  *
- * <pre>java -jar catalog-api-1.0.0.jar --spring.profiles.active=check [--repair]</pre>
+ * <pre>java -jar catalog-api-1.1.0.jar --spring.profiles.active=check [--repair]</pre>
  *
  * <p>shortcut: it reads every row, several queries for each. Split it by token range if the catalog
  * grows to millions of tracks.
