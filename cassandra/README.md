@@ -7,6 +7,9 @@ The numbers come from [`DatabaseBenchmark`](../catalog-api/src/test/java/com/mus
 on one GitHub Actions machine with one Cassandra node. They compare options with each other. They do not predict a
 production cluster, where copies travel over a network. [Raw results](../benchmark/results/full/database.jsonl).
 
+[A second run](../benchmark/results/release/database.jsonl) on another machine led to the same choices. Speeds were higher and some gaps
+differed: a logged batch was 3% slower than separate writes instead of 10%, and claiming an ISRC 4.2 times slower than an insert instead of 3.6.
+
 ## Tables
 
 | Table | Partition key | Order inside it | Answers |
