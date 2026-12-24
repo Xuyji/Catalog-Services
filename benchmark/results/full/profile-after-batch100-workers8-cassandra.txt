@@ -1,0 +1,39 @@
+{"id": "profile", "workers": 8, "version": "after", "records": 50000, "batch": 100, "exit_code": 0, "seconds": 32.376, "records_per_s": 1544.4, "api": {"requests": 500, "requests_per_s": 16.05, "tracks_per_s": 1605.4, "p50_ms": 350.563, "p95_ms": 1115.361, "p99_ms": 2885.054, "not_200": 0}, "function_seconds": null, "imported": 50000, "failed_or_rejected": 0, "retried_tracks": 0, "retry_percent": 0.0, "recovery": null, "usage": {"api": {"cpu_cores": 1.12, "cpu_seconds": 35.4, "peak_memory_mb": 878}, "cassandra": {"cpu_cores": 2.44, "cpu_seconds": 77.0, "peak_memory_mb": 1516}, "loader": {"cpu_cores": 0.16, "cpu_seconds": 5.1, "peak_memory_mb": 373}, "machine": {"busy_percent": 95.1, "iowait_percent": 0.0, "steal_percent": 0.0}}, "cassandra": {"gc_ms": 668, "requests": {"Read": {"count": 200000, "mean_us": 134, "timeouts": 0, "p50_us": 50, "p95_us": 535, "p99_us": 1331}, "Write": {"count": 50000, "mean_us": 360, "timeouts": 0, "p50_us": 215, "p95_us": 1109, "p99_us": 2759}, "CASWrite": {"count": 50000, "mean_us": 903, "timeouts": 0, "p50_us": 642, "p95_us": 2759, "p99_us": 5722}}, "table_writes": {"music_catalog.artist_rows_by_track": 50000, "music_catalog.artists": 50000, "music_catalog.tracks": 50000, "music_catalog.tracks_by_artist": 50000, "music_catalog.tracks_by_isrc": 50000, "system.batches": 100000, "system.paxos": 150000}, "writes_per_record": 10.0, "flushed_bytes": 28014935, "compacted_bytes": 9566530, "disk_bytes": 138838016, "disk_bytes_per_input_byte": 11.9}}
+Request threads: time waiting, by line of this project (ms): total 0
+
+CPU samples, by thread: total 2215
+  27.5%         610  Native-Transport-Requests
+  27.2%         602  MutationStage
+  23.0%         510  ReadStage
+   8.3%         183  epollEventLoopGroup
+   4.5%          99  CompactionExecutor
+   3.1%          68  main
+   3.0%          66  PerDiskMemtableFlushWriter_
+   2.2%          48  MemtableFlushWriter
+   0.5%          10  OptionalTasks
+   0.2%           5  BatchlogTasks
+   0.1%           2  ScheduledFastTasks
+   0.1%           2  NonPeriodicTasks
+   0.1%           2  PERIODIC-COMMIT-LOG-SYNCER
+   0.1%           2  ScheduledTasks
+   0.1%           2  Messaging-EventLoop
+
+CPU samples, by line of this project: total 2215
+ 100.0%        2215  (not in this project's code)
+
+CPU samples, by method: total 2215
+   6.0%         134  java.util.concurrent.atomic.LongAdder.add
+   5.4%         120  org.apache.cassandra.db.DecoratedKey.compareTo
+   2.8%          62  org.apache.cassandra.dht.Token$KeyBound.compareTo
+   1.4%          30  com.codahale.metrics.Histogram.update
+   1.2%          27  org.apache.cassandra.db.rows.BTreeRow.filter
+   1.2%          27  java.util.concurrent.ConcurrentSkipListMap.cpr
+   1.1%          25  java.util.Arrays.binarySearch0
+   1.1%          25  java.util.concurrent.ConcurrentSkipListMap.doPut
+   1.1%          24  java.util.concurrent.TimeUnit.convert
+   1.0%          22  com.google.common.primitives.UnsignedLongs.compare
+   0.7%          15  org.apache.cassandra.io.util.BufferedDataOutputStreamPlus.write
+   0.7%          15  io.netty.channel.epoll.EpollEventLoop.run
+   0.6%          14  org.apache.cassandra.db.marshal.AbstractType.compare
+   0.6%          14  com.google.common.collect.RegularImmutableMap.get
+   0.6%          14  java.util.concurrent.ConcurrentHashMap.get
