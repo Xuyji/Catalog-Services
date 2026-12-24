@@ -31,3 +31,10 @@ CREATE TABLE IF NOT EXISTS music_catalog.artists (
   country    text,
   genres     set<text>
 );
+
+-- Which track holds an ISRC, so an import does not store the same recording under a second id.
+-- Rows written before this table existed are added the next time they are saved.
+CREATE TABLE IF NOT EXISTS music_catalog.tracks_by_isrc (
+  isrc      text PRIMARY KEY,
+  track_id  text
+);

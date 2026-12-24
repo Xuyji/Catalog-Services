@@ -11,3 +11,6 @@ build/
 *.key
 .aws/
 packaged*.yaml
+
+# Import progress
+.catalog-loader/

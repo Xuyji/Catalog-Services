@@ -35,8 +35,8 @@ jobs:
         working-directory: catalog-ingest-lambda
       - run: shellcheck catalog-ingest-lambda/*.sh
 
-  lambda-container:
-    name: Packaged function in AWS's Lambda image
+  end-to-end:
+    name: S3 file to Cassandra, end to end
     needs: test
     runs-on: ubuntu-latest
     env:
@@ -46,8 +46,14 @@ jobs:
       AWS_ENDPOINT_URL_S3: http://127.0.0.1:9090   # S3Mock, not AWS
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :catalog-api:bootJar :catalog-loader:installDist
       - uses: actions/download-artifact@v4
         with: { name: catalog-ingest-lambda }
+      - name: Start catalog-api with Cassandra
+        run: docker compose up -d --build catalog-api
       - name: Start S3Mock and the function
         run: |
           unzip -q catalog-ingest-lambda.zip -d task
@@ -71,9 +77,56 @@ jobs:
           test "$(aws s3 cp s3://demo/curated/catalog/labelA/tracks.jsonl - | grep -c .)" = 2
           test "$(aws s3 cp s3://demo/quarantine/labelA/tracks.jsonl.errors.jsonl - | grep -c .)" = 5
           docker logs fn 2>&1 | grep -F '"outcome":"DUPLICATE"'
+      - name: Load the curated file into the catalog
+        run: |
+          api=http://localhost:8090
+          loader=catalog-loader/build/install/catalog-loader/bin/catalog-loader
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors $api/actuator/health; echo
+          # One of the two songs is already in the catalog under another id.
+          curl -fsS -X PUT $api/v1/tracks/t000001 -H 'Content-Type: application/json' \
+            -d '{"isrc":"GBAYE0601498","title":"Entered by hand","artistId":"a00001","durationMs":188000,"releaseDate":"2026-08-15"}'; echo
+          test "$(curl -s -o /dev/null -w '%{http_code}' $api/v1/tracks/t-usrc17607839)" = 404
+          $loader s3://demo/curated/catalog/ | tee load.txt
+          grep -F 'COMPLETED: 1 imported, 1 duplicates skipped, 0 rejected' load.txt
+          curl -fsS $api/v1/tracks/t-usrc17607839 | tee track.json; echo
+          grep -F '"title":"First Song"' track.json
+          artist=$(jq -r .artistId track.json)
+          curl -fsS "$api/v1/artists/$artist" | grep -F '"name":"The Examples"'
+          curl -fsS "$api/v1/artists/$artist/tracks" | grep -F t-usrc17607839
+          curl -fsS $api/v1/tracks/t000001 | grep -F 'Entered by hand'
+          $loader s3://demo/curated/catalog/ | grep -F 'already imported'
+      - name: Kill the loader, stop the API, then continue
+        run: |
+          loader=catalog-loader/build/install/catalog-loader/bin/catalog-loader
+          seq 5000 | awk '{printf "{\"isrc\":\"QZABC%07d\",\"title\":\"Song %d\",\"artist_name\":\"Artist %d\",\"duration_ms\":1000,\"release_date\":\"2026-01-01\"}\n", $1, $1, $1 % 100}' > large.jsonl
+          aws s3 cp large.jsonl s3://demo/incoming/labelB/large.jsonl
+          sed -e 's/%BUCKET%/demo/; s/%KEY%/incoming%2FlabelB%2Flarge.jsonl/; s/%SEQUENCER%/0B/' \
+            catalog-ingest-lambda/src/test/resources/s3-object-created.json > event.json
+          curl -fsS -d @event.json http://127.0.0.1:8080/2015-03-31/functions/function/invocations; echo
+
+          $loader s3://demo/curated/catalog/ --batch-size 50 > killed.txt 2>&1 &
+          pid=$!
+          until grep -q ' 500 lines done' killed.txt; do kill -0 $pid; sleep 0.05; done
+          kill -9 $pid; wait $pid || true
+          tail -1 killed.txt
+          if grep -q COMPLETED killed.txt; then echo "finished before it was killed"; exit 1; fi
+
+          docker compose stop catalog-api
+          if $loader s3://demo/curated/catalog/ --max-attempts 2; then echo "should have failed"; exit 1; fi
+          docker compose start catalog-api
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8090/actuator/health; echo
+
+          $loader s3://demo/curated/catalog/ --batch-size 500 | tee resumed.txt
+          grep -F 'continuing after line' resumed.txt
+          grep -F 'COMPLETED: 5000 imported, 0 duplicates skipped, 0 rejected' resumed.txt
+          # 5000 tracks, the song loaded above, and the one entered by hand: no more, no less.
+          for table in tracks tracks_by_artist tracks_by_isrc; do
+            rows=$(docker compose exec -T cassandra cqlsh --request-timeout 60 -e "SELECT COUNT(*) FROM music_catalog.$table" | grep -oE '^ +[0-9]+$' | tr -d ' ')
+            echo "$table: $rows"; test "$rows" = 5002
+          done
       - name: Container logs
         if: always()
-        run: docker logs fn; docker logs --tail 50 s3
+        run: docker logs fn; docker logs --tail 50 s3; docker compose logs --tail 60 catalog-api
 
   docker-stack:
     name: Both APIs with Cassandra
