@@ -88,8 +88,12 @@ JSON Lines in UTF-8, one track per line, at most 20 MB per file.
 | Two runs on one file at the same moment | Conditional writes let one win. Lambda retries the other |
 | S3 or permission errors | Retried twice by Lambda, then the event goes to an SQS queue for 14 days |
 
-Every log line also carries seven CloudWatch metrics (namespace `CatalogIngest`), such as files processed, rejected
-records and processing time.
+## Monitoring
+
+Every delivered file gets an id that follows it through the function, the loader and the API, whose logs are all JSON.
+One command, or one saved CloudWatch query, then lists all that happened to that file, from the upload to its rows in
+Cassandra. The stack also has a dashboard and seven alarms that each say what to do, and the API has Prometheus
+metrics with five tested alerts. **[monitoring/](monitoring/README.md) has the details, an example and the limits.**
 
 ## Loading cleaned files into the catalog
 
@@ -100,7 +104,7 @@ to import; nothing starts it automatically.
 ./gradlew :catalog-loader:installDist
 cd catalog-loader/build/install/catalog-loader/bin
 ./catalog-loader s3://<bucket>/curated/catalog/ --api http://localhost:8090   # needs s3:ListBucket and s3:GetObject
-./catalog-loader path/to/curated.jsonl --batch-size 200                       # a local file or folder
+./catalog-loader path/to/curated.jsonl --batch-size 200 --workers 4            # a local file or folder
 ```
 
 The two sides do not have the same fields, so each one is mapped:
@@ -118,7 +122,7 @@ The two sides do not have the same fields, so each one is mapped:
 | A bad record | Skipped, and listed with its line number and reason |
 | The song is already in the catalog under another id | Skipped as a duplicate. The existing entry is not changed |
 | Some tracks in a batch fail | Only those are sent again, up to 5 times with growing pauses |
-| The API stays down, or the loader is killed | Run it again. It continues after the last finished batch |
+| The API stays down, or the loader is killed | Run it again. It continues after the last saved batch |
 | A file already imported | Skipped, unless it has been delivered again |
 | Two files contain the same track | The one delivered later wins, whatever order they load in |
 | One file cannot be loaded | The others still load. After three failures in a row, the loader stops |
@@ -197,13 +201,14 @@ Estimated from AWS's price list for us-east-2 (December 2026), ignoring the free
 |---|---|---|
 | Usage | under $0.01 | about $0.08 |
 
-Alarms and metrics add up to $2.30 a month at list price if data arrives every hour, and both fit AWS's free allowances.
+Metrics, alarms and the dashboard add up to $6.80 a month at list price if data arrives every hour, and all fit AWS's
+free allowances.
 [Assumptions, recurring charges and a bad case](catalog-ingest-lambda/DEPLOY.md#cost-estimate).
 
 ## Tests
 
-`./gradlew build` runs 98 tests: 50 for the function, 32 for the loader, 9 for `catalog-api` and 7 for
-`charts-api`. It needs only a JDK, version 17 or later. Ten more tests need a real Cassandra, so they run in CI.
+`./gradlew build` runs 114 tests: 53 for the function, 39 for the loader, 15 for `catalog-api` and 7 for
+`charts-api`. It needs only a JDK, version 17 or later. 17 more tests need a real Cassandra, so they run in CI.
 
 | `catalog-ingest-lambda` tests | What is real | What is simulated |
 |---|---|---|
@@ -211,15 +216,15 @@ Alarms and metrics add up to $2.30 a month at list price if data arrives every h
 | `CatalogFeedHandlerTest` | The handler: duplicates, late events, races, failures, limits, logs | S3 is an in-memory map |
 | `LambdaEventTest` | AWS's own library for reading events and writing results | Lambda itself |
 | `S3IntegrationTest` | The AWS SDK client over HTTP | The server is S3Mock on this machine, not AWS |
-| `TemplateTest` | `template.yaml`: private bucket, exact permissions, trigger, retries, environments | Not deployed. CI also runs `sam validate --lint` |
+| `TemplateTest` | `template.yaml`: private bucket, exact permissions, trigger, retries, environments, and that the dashboard and alarms only use metrics that exist | Not deployed. CI also runs `sam validate --lint` |
 
 [CI](.github/workflows/ci.yml) runs four jobs on every pull request:
 
 | Job | What it proves |
 |---|---|
-| Build and unit tests | All 98 tests pass on Java 17 |
-| SAM template and scripts | The template passes `sam validate --lint`, the shell scripts pass ShellCheck, and the script that resends failed events works with a stand-in for the AWS CLI |
-| S3 file to Cassandra, end to end | The real zip runs in AWS's own container image and cleans a file, the loader imports it, and the API returns it from Cassandra. A 5,000-track import survives stopping and killing the loader, and outages of Cassandra and the API. Simultaneous writes, workers and loaders leave no duplicates. S3 is S3Mock |
+| Build and unit tests | All 114 tests pass on Java 17 |
+| SAM template and scripts | The template passes `sam validate --lint`, the shell scripts pass ShellCheck, and the script that resends failed events works with a stand-in for the AWS CLI. Each Prometheus alert goes off when it should |
+| S3 file to Cassandra, end to end | The real zip runs in AWS's own container image and cleans a file, the loader imports it, and the API returns it from Cassandra. A 5,000-track import survives stopping and killing the loader, and outages of Cassandra and the API. Simultaneous writes, workers and loaders leave no duplicates. One file can be followed through all logs to its row in Cassandra. S3 is S3Mock |
 | Both APIs with Cassandra | `docker compose` starts from a clean clone, and both APIs answer |
 
 None of these use AWS. The S3 trigger, permissions, retries, failure queue, SnapStart, logs and metrics were checked
@@ -250,14 +255,14 @@ once on a [real deployment](#aws-execution-evidence).
 | `PUT /v1/tracks/{trackId}` | Upsert with Bean Validation (ISRC format, duration bounds) |
 | `POST /v1/tracks/batch` | Import up to 500 tracks, with a result for each |
 | `GET /v1/artists/{artistId}` | Artist metadata |
-| `GET /v1/artists/{artistId}/tracks?limit=50` | Artist's tracks, newest first |
+| `GET /v1/artists/{artistId}/tracks?limit=50` | Artist's tracks, newest first. A full page has a `Link` header to the next |
 
 * **Query-driven data model.** `tracks` and `tracks_by_artist` are written together in a
-  **logged batch**. If an update changes a track's partition or clustering key, the stale row is
+  **logged batch**, one per track. [The review of the data model](cassandra/README.md) has the measurements and tradeoffs. If an update changes a track's partition or clustering key, the stale row is
   deleted in the same batch.
 * **Ordered writes.** The delivery time is the Cassandra write timestamp, so old data never replaces new data.
 * **Error responses.** RFC 7807 `ProblemDetail` errors.
-* **Observability.** Actuator liveness/readiness probes and Prometheus metrics.
+* **Observability.** JSON logs with correlation ids, liveness/readiness probes, and Prometheus metrics for requests, Cassandra and imports.
 
 ### Run the two APIs
 
@@ -280,7 +285,7 @@ curl localhost:8090/v1/artists/a00001/tracks
 - The loader has not been run against a real AWS bucket, only against S3Mock.
 - Artist ids come from names, so two artists with the same name share one, and two spellings of one artist get two.
 - A track dropped from a corrected file stays in the catalog.
-- Alarms show in the AWS console and notify nobody.
+- The CloudWatch dashboard, five of the seven alarms and their emails have never been deployed. The other two went off as expected on AWS.
 - [RELIABILITY.md](RELIABILITY.md#limits) lists the limits on consistency.
 - Each file is held in memory, which is why the limit is 20 MB.
 - The APIs have no authentication, and Cassandra runs as a single node.
