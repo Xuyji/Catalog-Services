@@ -1,13 +1,13 @@
 # Measures performance on a GitHub machine. Takes a while, so it only runs when asked to:
-# by hand, or when benchmark/ changes on the "benchmark" branch.
+# by hand, or when the plan named in next.txt changes on the "benchmark" branch.
 name: Benchmark
 on:
   workflow_dispatch:
     inputs:
-      plan: { description: "Plan in benchmark/plans", default: baseline }
+      plan: { description: "Plan in benchmark/plans", default: quick }
   push:
     branches: [benchmark]
-    paths: ["benchmark/**"]
+    paths: ["benchmark/plans/next.txt"]
 
 permissions:
   contents: read
@@ -15,21 +15,18 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 2 }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :catalog-api:bootJar :catalog-loader:installDist
       - name: Run
+        env:
+          PLAN: ${{ inputs.plan }}
         run: |
           set -o pipefail
-          plan='${{ inputs.plan }}'
-          [ -n "$plan" ] || plan=$(basename "$(git diff --name-only --diff-filter=d HEAD~1 -- benchmark/plans | head -1)" .json)
-          [ "$plan" != .json ] && [ -n "$plan" ] || plan=baseline
-          echo "Plan: $plan"
+          plan=${PLAN:-$(head -1 benchmark/plans/next.txt)}
           python3 benchmark/run.py "benchmark/plans/$plan.json" "out/$plan" 2>&1 | tee run.log
       - if: always()
         run: tail -50 /tmp/benchmark/api.log

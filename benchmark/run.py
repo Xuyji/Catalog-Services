@@ -30,25 +30,81 @@ def percentile(ordered, p):
 
 # --- Test data: the same for every run of one size -----------------------------------------------
 
-def curated_file(folder, records):
-    path = folder / f"curated-{records}.jsonl"
-    if not path.exists():
+FILE_RECORDS = 100_000  # what a label could deliver in one file: the function takes up to 20 MB
+
+
+def curated_files(work, records):
+    """A folder with one file per 100,000 records, as catalog-loader would find them."""
+    folder = work / f"curated-{records}"
+    if not folder.exists():
+        folder.mkdir()
         rnd = random.Random(records)
         words = [w.title() for w in "blue river night city golden fire dream slow dance heart stone light".split()]
-        with path.open("w") as out:
-            for n in range(records):
+        for first in range(0, records, FILE_RECORDS):
+            lines = []
+            for n in range(first, min(first + FILE_RECORDS, records)):
                 isrc = f"QZ{n // 10_000_000:03d}{n % 10_000_000:07d}"
-                out.write(json.dumps({
+                lines.append(json.dumps({
                     "trackId": "t-" + isrc.lower(), "isrc": isrc,
                     "title": " ".join(rnd.choices(words, k=rnd.randint(1, 6))),
-                    "artistName": f"{rnd.choice(words)} {rnd.randrange(max(1, records // 10))}",
+                    "artistName": f"Artist {rnd.randrange(records // 10)}",
                     "durationMs": rnd.randint(60_000, 400_000),
                     "releaseDate": f"{rnd.randint(1990, 2026)}-{rnd.randint(1, 12):02d}-{rnd.randint(1, 28):02d}",
                     "genres": sorted(rnd.sample(["pop", "rock", "jazz", "indie", "folk"], rnd.randint(0, 3))),
                     "explicit": rnd.random() < 0.2, "sourceFile": "incoming/benchmark.jsonl",
                 }, separators=(",", ":")) + "\n")
-        os.utime(path, (1_790_000_000, 1_790_000_000))  # the delivery time; it must be in the past
+            path = folder / f"{first // FILE_RECORDS:03d}.jsonl"
+            path.write_text("".join(lines))
+            os.utime(path, (1_790_000_000, 1_790_000_000))  # the delivery time; it must be in the past
+    return folder
+
+
+def label_file(work, records):
+    """The same tracks as a label would deliver them, before the ingestion function."""
+    path = work / f"label-{records}.jsonl"
+    with path.open("w") as out:
+        for line in (curated_files(work, records) / "000.jsonl").open():
+            t = json.loads(line)
+            out.write(json.dumps({"isrc": t["isrc"], "title": t["title"], "artist_name": t["artistName"],
+                                  "duration_ms": t["durationMs"], "release_date": t["releaseDate"],
+                                  "genres": t["genres"], "explicit": t["explicit"]}, separators=(",", ":")) + "\n")
     return path
+
+
+# --- S3Mock and the ingestion function in AWS's Lambda container. Neither is AWS. -----------------
+
+AWS = {"AWS_ACCESS_KEY_ID": "local", "AWS_SECRET_ACCESS_KEY": "local", "AWS_REGION": "us-east-1",
+       "AWS_ENDPOINT_URL_S3": "http://127.0.0.1:9090"}
+AWS_ENV = {**os.environ, **AWS}
+
+
+def start_function(work):
+    task = work / "task"
+    sh("unzip", "-q", str(HERE.parent / "catalog-ingest-lambda/build/distributions/catalog-ingest-lambda.zip"), "-d", str(task))
+    sh("docker", "run", "-d", "--name", "benchmark-s3", "--network", "host", "adobe/s3mock:4.12.4")
+    sh("docker", "run", "-d", "--name", "benchmark-function", "--network", "host", "-v", f"{task}:/var/task:ro",
+       *[x for k, v in AWS.items() for x in ("-e", f"{k}={v}")],
+       "public.ecr.aws/lambda/java:17", "com.musicdata.ingest.CatalogFeedHandler::handleRequest")
+    deadline = time.time() + 60
+    while subprocess.run(["aws", "s3", "mb", "s3://demo"], capture_output=True, env=AWS_ENV).returncode:
+        if time.time() > deadline:
+            raise SystemExit("S3Mock did not start")
+        time.sleep(1)
+
+
+def ingest(work, records, number):
+    """Delivers a file and runs the function. Returns the curated folder in S3 and the seconds it took."""
+    key = f"run{number}/tracks.jsonl"
+    sh("aws", "s3", "cp", "--quiet", str(label_file(work, records)), f"s3://demo/incoming/{key}", env=AWS_ENV)
+    event = (HERE.parent / "catalog-ingest-lambda/src/test/resources/s3-object-created.json").read_text()
+    event = event.replace("%BUCKET%", "demo").replace("%KEY%", "incoming/" + key).replace("%SEQUENCER%", "0A")
+    began = time.time()
+    url = "http://127.0.0.1:8080/2015-03-31/functions/function/invocations"
+    answer = json.load(urllib.request.urlopen(url, event.encode(), timeout=300))
+    seconds = time.time() - began
+    if answer.get("validRecords") != records:
+        raise SystemExit(f"the function answered {answer}")
+    return f"s3://demo/curated/catalog/run{number}/", seconds
 
 
 # --- Cassandra -----------------------------------------------------------------------------------
@@ -221,10 +277,10 @@ class Sampler(threading.Thread):
 class Loader:
     def __init__(self, version, source, run, state):
         command = [version["loader"], str(source), "--api", API, "--state-dir", str(state), "--batch-size", str(run["batch"])]
-        if run.get("workers", 1) > 1:
+        if version.get("has_workers"):
             command += ["--workers", str(run["workers"])]
-        self.lines, self.started = [], time.time()
-        self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.lines = []
+        self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=AWS_ENV)
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
 
@@ -276,8 +332,12 @@ def fault(run, api, loader, version, source, state):
 
 
 def measure(run, version, api, work, requests_out):
-    source = curated_file(work, run["records"])
+    source = curated_files(work, run["records"])
+    input_bytes = sum(f.stat().st_size for f in source.iterdir())
     empty_tables()
+    function_seconds = None
+    if run.get("pipeline"):
+        source, function_seconds = ingest(work, run["records"], run["id"])
     state = work / "state"
     shutil.rmtree(state, ignore_errors=True)
     before = cassandra_stats()
@@ -296,7 +356,7 @@ def measure(run, version, api, work, requests_out):
     nodetool("flush")  # so that the disk figures include all of this run's data
     after = cassandra_stats()
 
-    progress = json.loads(next(p for p in state.glob("*.json")).read_text())
+    imported = sum(json.loads(p.read_text())["imported"] for p in state.glob("*.json"))
     requests = api.requests(int(began * 1000) - 1)
     micros = sorted(r[2] for r in requests)
     window = max(r[0] + r[2] / 1000 for r in requests) / 1000 - requests[0][0] / 1000
@@ -310,10 +370,11 @@ def measure(run, version, api, work, requests_out):
                 "p50_ms": micros and percentile(micros, 50) / 1000,
                 **{f"p{p}_ms": (v := percentile(micros, p)) and v / 1000 for p in (95, 99)},
                 "not_200": sum(r[1] != 200 for r in requests)},
-        "imported": progress["imported"], "failed_or_rejected": run["records"] - progress["imported"],
+        "function_seconds": function_seconds and round(function_seconds, 3),
+        "imported": imported, "failed_or_rejected": run["records"] - imported,
         "retried_tracks": retried, "retry_percent": round(100 * retried / run["records"], 3),
         "recovery": recovery, "usage": sampler.summary(),
-        "cassandra": cassandra_summary(before, after, run["records"], source.stat().st_size)}
+        "cassandra": cassandra_summary(before, after, run["records"], input_bytes)}
 
 
 _pid = [None]
@@ -335,6 +396,33 @@ def environment(plan):
         "github_run": os.environ.get("GITHUB_RUN_ID"), "commit": os.environ.get("GITHUB_SHA"), "plan": plan}
 
 
+def build(name, version):
+    """Builds the version in this checkout, or the one at version["ref"]."""
+    source = HERE.parent
+    if version.get("ref"):
+        source = Path("/tmp/benchmark-source-" + name)
+        if not source.exists():
+            sh("git", "fetch", "-q", "--depth", "1", "origin", version["ref"])
+            sh("git", "worktree", "add", "-f", "--detach", str(source), version["ref"])
+    sh("./gradlew", "-q", ":catalog-api:bootJar", ":catalog-loader:installDist", ":catalog-ingest-lambda:build",
+       "-x", "test", cwd=source)
+    version["api"] = str(source / "catalog-api/build/libs/catalog-api-1.0.0.jar")
+    version["loader"] = str(source / "catalog-loader/build/install/catalog-loader/bin/catalog-loader")
+
+
+def measure_single_requests(name, version, repeat, work, out):
+    """Reads and writes of one track at a time, on a catalog of 10,000 tracks."""
+    empty_tables()
+    state = work / f"state-single-{name}-{repeat}"
+    if Loader(version, curated_files(work, 10_000), {"batch": 100, "workers": 4}, state).wait():
+        raise SystemExit("could not load the tracks for the single requests")
+    with (out / "single-requests.jsonl").open("a") as results:
+        for clients in (1, 8, 32):
+            for line in sh("java", str(HERE / "RequestLoad.java"), API, "10000", str(clients), "8").splitlines():
+                results.write(json.dumps({"version": name, "repeat": repeat, **json.loads(line)}) + "\n")
+                print(name, line, flush=True)
+
+
 def main():
     plan = json.loads(Path(sys.argv[1]).read_text())
     out = Path(sys.argv[2])
@@ -342,6 +430,10 @@ def main():
     work = Path("/tmp/benchmark")
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
+    for name, version in plan["versions"].items():
+        build(name, version)
+    if any(r.get("pipeline") for r in plan["runs"]):
+        start_function(work)
     start_cassandra()
     _pid[0] = cassandra_pid()
     (out / "environment.json").write_text(json.dumps(environment(plan), indent=1) + "\n")
@@ -355,11 +447,13 @@ def main():
                 api = Api(version, work)
                 todo = [r for r in plan["runs"] if name in r.get("versions", plan["versions"]) and repeat <= r.get("repeats", 99)]
                 rnd.shuffle(todo)  # so that a slow moment does not always hit the same setting
-                measure({"id": "warm-up", "records": 5000, "batch": 100}, version, api, work, csv.writer(open(os.devnull, "w")))
+                measure({"id": "warm-up", "records": 5000, "batch": 100, "workers": 4}, version, api, work, csv.writer(open(os.devnull, "w")))
                 for settings in todo:
                     number += 1
                     run = {"id": number, "version": name, "repeat": repeat, "workers": 1, "batch": 100,
                            **{k: v for k, v in settings.items() if k not in ("versions", "repeats")}}
+                    if not version.get("has_workers"):
+                        run["workers"] = 1
                     result = measure(run, version, api, work, requests_out)
                     runs.write(json.dumps(result) + "\n")
                     runs.flush()
@@ -367,6 +461,8 @@ def main():
                           f"{' ' + run['fault'] if run.get('fault') else ''}: {result['seconds']:.1f} s,"
                           f" {result['records_per_s']:.0f}/s, p50 {result['api']['p50_ms']} ms, p99 {result['api']['p99_ms']} ms,"
                           f" cpu {result['usage']['machine']['busy_percent']}%, failed {result['failed_or_rejected']}", flush=True)
+                if repeat <= plan.get("single_request_repeats", 0):
+                    measure_single_requests(name, version, repeat, work, out)
                 api.stop()
         # Profiled runs come last and are not timed: profiling slows the programs down.
         for settings in plan.get("profiles", []):
