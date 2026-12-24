@@ -207,6 +207,7 @@ free allowances.
 
 ## Tests
 
+<<<<<<< HEAD
 | Command | Runs |
 |---|---|
 | `./gradlew build` | 131 unit and contract tests. Needs only JDK 17 |
@@ -215,6 +216,27 @@ free allowances.
 
 [CI](.github/workflows/ci.yml) runs all of them on every pull request. A separate check fails if a change makes imports more than
 25% slower. **[TESTING.md](TESTING.md) shows which test covers what, and what is not covered.**
+=======
+`./gradlew build` runs 114 tests: 53 for the function, 39 for the loader, 15 for `catalog-api` and 7 for
+`charts-api`. It needs only a JDK, version 17 or later. 17 more tests need a real Cassandra, so they run in CI.
+
+| `catalog-ingest-lambda` tests | What is real | What is simulated |
+|---|---|---|
+| `CatalogFeedProcessorTest` | Validation and normalization | Nothing: no AWS involved |
+| `CatalogFeedHandlerTest` | The handler: duplicates, late events, races, failures, limits, logs | S3 is an in-memory map |
+| `LambdaEventTest` | AWS's own library for reading events and writing results | Lambda itself |
+| `S3IntegrationTest` | The AWS SDK client over HTTP | The server is S3Mock on this machine, not AWS |
+| `TemplateTest` | `template.yaml`: private bucket, exact permissions, trigger, retries, environments, and that the dashboard and alarms only use metrics that exist | Not deployed. CI also runs `sam validate --lint` |
+
+[CI](.github/workflows/ci.yml) runs four jobs on every pull request:
+
+| Job | What it proves |
+|---|---|
+| Build and unit tests | All 114 tests pass on Java 17 |
+| SAM template and scripts | The template passes `sam validate --lint`, the shell scripts pass ShellCheck, and the script that resends failed events works with a stand-in for the AWS CLI. Each Prometheus alert goes off when it should |
+| S3 file to Cassandra, end to end | The real zip runs in AWS's own container image and cleans a file, the loader imports it, and the API returns it from Cassandra. A 5,000-track import survives stopping and killing the loader, and outages of Cassandra and the API. Simultaneous writes, workers and loaders leave no duplicates. One file can be followed through all logs to its row in Cassandra. S3 is S3Mock |
+| Both APIs with Cassandra | `docker compose` starts from a clean clone, and both APIs answer |
+>>>>>>> benchmark
 
 None of these use AWS. The S3 trigger, permissions, retries, failure queue, SnapStart, logs and metrics were checked
 once on a [real deployment](#aws-execution-evidence).
