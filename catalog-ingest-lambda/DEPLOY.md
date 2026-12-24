@@ -17,6 +17,39 @@ change `dev` everywhere.
 Settings are in [`samconfig.toml`](samconfig.toml), and log retention is in [`template.yaml`](template.yaml).
 Each environment needs its own bucket name. You pass it on the command line, so it stays out of the repository.
 
+## Cost estimate
+
+An estimate, not a bill: nothing has been deployed. Prices are from AWS's public price list for **us-east-1**
+(December 2026), in US dollars before tax. "List price" ignores the free tier.
+
+| | 10 files | 1,000 files |
+|---|---|---|
+| Lambda | $0.0005 | $0.05 |
+| S3 requests and storage | $0.0005 | $0.03 |
+| CloudWatch logs | under $0.0001 | $0.003 |
+| **Usage at list price** | **under $0.01** | **about $0.08** |
+| With the free tier | under $0.01 | about $0.03, all of it S3 |
+
+Assumptions per file: one small file, 3 seconds at 1 GB of memory, 3 S3 writes, 25 S3 reads (mostly the check
+script waiting), 5 KB of logs, no retries. 1,000 files use 0.75% of Lambda's monthly free allowance.
+
+**While the stack exists, at list price per month**
+
+| | List price | Free allowance | Stops when |
+|---|---|---|---|
+| 7 custom metrics | $2.10 if data arrives every hour, less otherwise | 10 metrics | No new data arrives |
+| 2 alarms | $0.20 | 10 alarms | The stack is deleted |
+| Stored files, and SAM's copy of the code (11 MB per upload) | $0.023 per GB | On AWS's newer free plan, expect it to use credit | Both buckets are emptied |
+| Stored logs | $0.03 per GB | 5 GB | They expire, or the stack is deleted |
+
+The failure queue costs nothing while idle. AWS documents no SnapStart charge for Java. Encryption uses S3's own
+key, which is free.
+
+**A bad case:** 1,000 files that each time out after 2 minutes on all three attempts cost $6.00 at list price.
+Files of 20 MB add storage: 1,000 of them and their results are about 60 GB, or $1.40 a month.
+
+A budget alert is not a spending cap, and billing data can be hours late. Deleting the stack is what stops the cost.
+
 ## Before the first deployment
 
 1. Install JDK 17 or later, the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
@@ -79,9 +112,19 @@ aws cloudformation describe-stacks --stack-name catalog-ingest-dev --region us-e
 aws resourcegroupstaggingapi get-resources --region us-east-1 --tag-filters Key=Project,Values=catalog-services
 ```
 
-The second command can list deleted resources for a while. If you use SAM for nothing else, also empty the
-bucket of the `aws-sam-cli-managed-default` stack in the S3 console and delete that stack. Finish with
-`aws logout`.
+The second command can list deleted resources for a while.
+
+SAM's shared code bucket is separate and stays. Remove it only if you use SAM for nothing else, in Bash or Git Bash:
+
+```bash
+sam_bucket=$(aws cloudformation describe-stacks --stack-name aws-sam-cli-managed-default --region us-east-1 \
+  --query "Stacks[0].Outputs[?OutputKey=='SourceBucket'].OutputValue" --output text | tr -d '\r')
+aws s3api delete-objects --bucket "$sam_bucket" --delete "$(aws s3api list-object-versions --bucket "$sam_bucket" \
+  --output json --query '{Objects: [Versions, DeleteMarkers][][].{Key: Key, VersionId: VersionId}}')"
+aws cloudformation delete-stack --stack-name aws-sam-cli-managed-default --region us-east-1
+```
+
+Finish with `aws logout`, and look at the Billing console a day later.
 
 ## Deploying from GitHub Actions
 
