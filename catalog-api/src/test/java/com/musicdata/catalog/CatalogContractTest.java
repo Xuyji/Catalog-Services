@@ -30,7 +30,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -42,7 +42,7 @@ class CatalogContractTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   @Autowired MockMvc mvc;
-  @MockBean CatalogService catalog;
+  @MockitoBean CatalogService catalog;
 
   static File[] contracts() {
     return new File("../contracts/catalog-api").listFiles();

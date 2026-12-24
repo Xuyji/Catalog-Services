@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -36,7 +36,7 @@ class TrackImportControllerTest {
   private static final ImportResult IMPORTED = new ImportResult(Status.IMPORTED, null);
 
   @Autowired MockMvc mvc;
-  @MockBean CatalogService catalog;
+  @MockitoBean CatalogService catalog;
 
   @Test
   void eachTrackGetsItsOwnResultInOrder() throws Exception {
