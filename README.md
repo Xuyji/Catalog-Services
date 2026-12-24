@@ -9,7 +9,7 @@ a reason. Two Java APIs serve track metadata and the music charts produced by th
 
 | Part | What it does | Status |
 |---|---|---|
-| `catalog-ingest-lambda` | Validates and cleans label files when they land in S3 | Ready to deploy. **Not run on AWS yet** |
+| `catalog-ingest-lambda` | Validates and cleans label files when they land in S3 | Deployed to a test stack on AWS and [checked there](#aws-execution-evidence) |
 | `charts-api` | Serves trending and daily charts | Runs in Docker, checked in CI |
 | `catalog-api` | Serves and updates track metadata | Runs in Docker, checked in CI |
 
@@ -116,17 +116,38 @@ sam deploy --config-env dev --parameter-overrides Environment=dev BucketName=<a 
 
 # Remove it. This permanently deletes the stack and every file in the bucket.
 aws s3 rm s3://<bucket> --recursive
-sam delete --stack-name catalog-ingest-dev --region us-east-1
+sam delete --stack-name catalog-ingest-dev --region us-east-2
 ```
 
 ## AWS execution evidence
 
-**None yet.** The stack has not been deployed, so there are no real invocation counts, durations or costs to show.
-Everything reported on this page comes from tests on a developer machine or a GitHub runner.
+Deployed to the `dev` stack in **us-east-2** on **24 December 2026 (UTC)**, on an AWS free-plan account. It was a
+short test, not a production service. These numbers come from the function's CloudWatch logs.
+
+| Test on AWS | Result |
+|---|---|
+| Upload a sample file to S3 | S3 started the function, which wrote 2 tracks to `curated/` and 5 bad lines to `quarantine/` |
+| 12 sample deliveries in total | All processed: 24 tracks written, 60 bad lines quarantined |
+| Send the same event again, twice | Skipped both times and logged as `DUPLICATE` |
+| Upload a 22 MB file | Refused, with the reason in `quarantine/` |
+| An event for a file that does not exist | Failed 3 times in about 3 minutes, then reached the failure queue with the original event |
+| Alarms | The function-error alarm went off after that failure |
+| Request over plain HTTP, or without signing in | Refused (403) |
+
+| Duration of a processed file (900 bytes) | Runs | Range |
+|---|---|---|
+| New instance, restored from SnapStart | 8 | 1.6 to 1.7 s, plus 0.4 to 0.7 s to restore |
+| Instance already running | 4 | 0.11 to 0.20 s |
+
+18 invocations used 15.7 seconds of billed time and at most 161 MB of memory, about $0.0003 of Lambda time at list
+price. AWS had not reported a cost for the run when this was written.
+
+[Output of the check script](catalog-ingest-lambda/aws-check-2026-12-24.txt) from one more run later that day, with
+resource names removed.
 
 ## Cost
 
-Estimated from AWS's price list for us-east-1 (December 2026), ignoring the free tier:
+Estimated from AWS's price list for us-east-2 (December 2026), ignoring the free tier:
 
 | | 10 files | 1,000 files |
 |---|---|---|
@@ -157,8 +178,8 @@ JDK, version 17 or later.
 | Packaged function in AWS's Lambda image | The real zip runs in AWS's own container image, processes a file, and skips the repeated event. S3 is S3Mock |
 | Both APIs with Cassandra | `docker compose` starts from a clean clone, and both APIs answer |
 
-**Only a real deployment can check** the S3 trigger, IAM permissions, Lambda's retries and failure queue, SnapStart, and
-whether CloudWatch receives the logs, metrics and alarms.
+None of these use AWS. The S3 trigger, permissions, retries, failure queue, SnapStart, logs and metrics were checked
+once on a [real deployment](#aws-execution-evidence).
 
 ## The two APIs
 
@@ -208,7 +229,8 @@ curl localhost:8090/v1/artists/a00001/tracks
 
 ## Limitations
 
-- The function has not run on AWS, and the Kubernetes manifests have not been run anywhere.
+- The function has run on AWS only in a short test with small sample files. It has not run under load, and `prod` was never deployed.
+- The Kubernetes manifests have not been run anywhere.
 - Curated files have an artist name but no artist id, which `catalog-api` needs, so nothing loads them into it yet.
 - Alarms show in the AWS console and notify nobody.
 - If two versions of one file are processed at the same moment, an outdated quarantine file can remain.

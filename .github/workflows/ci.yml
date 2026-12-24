@@ -1,6 +1,6 @@
 name: CI
 on:
-  push: { branches: [main, aws-ingest] }
+  push: { branches: [main] }
   pull_request:
 
 permissions:
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sam validate --lint --region us-east-1
+      - run: sam validate --lint --region us-east-2
         working-directory: catalog-ingest-lambda
       - run: shellcheck catalog-ingest-lambda/*.sh
 

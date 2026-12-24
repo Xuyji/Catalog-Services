@@ -6,7 +6,7 @@ version = 0.1
 
 [dev.deploy.parameters]
 stack_name = "catalog-ingest-dev"
-region = "us-east-1"
+region = "us-east-2"
 resolve_s3 = true
 capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
@@ -14,7 +14,7 @@ tags = "Project=catalog-services Environment=dev ManagedBy=sam"
 
 [prod.deploy.parameters]
 stack_name = "catalog-ingest-prod"
-region = "us-east-1"
+region = "us-east-2"
 resolve_s3 = true
 capabilities = "CAPABILITY_IAM"
 confirm_changeset = true

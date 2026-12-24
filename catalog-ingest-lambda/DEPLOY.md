@@ -1,8 +1,7 @@
 # Deploy the ingestion function to AWS
 
-**Status:** this stack has not been deployed yet. The template passes `sam validate --lint`, and
-`verify-deployment.sh` has been tried only against a local AWS simulator, where a small script ran the function's
-code in place of Lambda and its trigger.
+**Status:** the `dev` stack was deployed and checked on AWS on 24 December 2026.
+[The results are in the README](../README.md#aws-execution-evidence). `prod` has never been deployed.
 
 Commands run from the repository root unless they say otherwise, and use the `dev` environment. For `prod`,
 change `dev` everywhere.
@@ -20,7 +19,7 @@ Each environment needs its own bucket name. You pass it on the command line, so 
 
 ## Cost estimate
 
-An estimate, not a bill: nothing has been deployed. Prices are from AWS's public price list for **us-east-1**
+An estimate, not a bill. Prices are from AWS's public price list for **us-east-2**
 (December 2026), in US dollars before tax. "List price" ignores the free tier.
 
 | | 10 files | 1,000 files |
@@ -60,7 +59,7 @@ A budget alert is not a spending cap, and billing data can be hours late. Deleti
 3. Sign in with `aws login`. It opens the browser and gives short-lived credentials, so no access key is
    created. Check the account with `aws sts get-caller-identity`.
 
-If SAM does not pick up that sign-in, pass the credentials on for the current terminal only:
+SAM CLI 1.176 used that sign-in directly. If yours does not, pass the credentials on for the current terminal only:
 `eval "$(aws configure export-credentials --format env)"`, or in PowerShell
 `aws configure export-credentials --format powershell | Out-String | Invoke-Expression`.
 
@@ -69,7 +68,7 @@ If SAM does not pick up that sign-in, pass the credentials on for the current te
 ```bash
 ./gradlew build
 cd catalog-ingest-lambda
-sam validate --lint --region us-east-1
+sam validate --lint --region us-east-2
 sam deploy --config-env dev --parameter-overrides Environment=dev BucketName=<a globally unique name>
 ```
 
@@ -104,14 +103,14 @@ This permanently deletes the stack and every file in its bucket.
 
 ```bash
 aws s3 rm s3://<bucket> --recursive            # a bucket must be empty before it can be deleted
-sam delete --stack-name catalog-ingest-dev --region us-east-1
+sam delete --stack-name catalog-ingest-dev --region us-east-2
 ```
 
 Then check that nothing is left:
 
 ```bash
-aws cloudformation describe-stacks --stack-name catalog-ingest-dev --region us-east-1     # "does not exist"
-aws resourcegroupstaggingapi get-resources --region us-east-1 --tag-filters Key=Project,Values=catalog-services
+aws cloudformation describe-stacks --stack-name catalog-ingest-dev --region us-east-2     # "does not exist"
+aws resourcegroupstaggingapi get-resources --region us-east-2 --tag-filters Key=Project,Values=catalog-services
 ```
 
 The second command can list deleted resources for a while.
@@ -119,11 +118,11 @@ The second command can list deleted resources for a while.
 SAM's shared code bucket is separate and stays. Remove it only if you use SAM for nothing else, in Bash or Git Bash:
 
 ```bash
-sam_bucket=$(aws cloudformation describe-stacks --stack-name aws-sam-cli-managed-default --region us-east-1 \
+sam_bucket=$(aws cloudformation describe-stacks --stack-name aws-sam-cli-managed-default --region us-east-2 \
   --query "Stacks[0].Outputs[?OutputKey=='SourceBucket'].OutputValue" --output text | tr -d '\r')
 aws s3api delete-objects --bucket "$sam_bucket" --delete "$(aws s3api list-object-versions --bucket "$sam_bucket" \
   --output json --query '{Objects: [Versions, DeleteMarkers][][].{Key: Key, VersionId: VersionId}}')"
-aws cloudformation delete-stack --stack-name aws-sam-cli-managed-default --region us-east-1
+aws cloudformation delete-stack --stack-name aws-sam-cli-managed-default --region us-east-2
 ```
 
 Finish with `aws logout`, and look at the Billing console a day later.

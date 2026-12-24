@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Checks a deployed stack: its settings, one real delivery from upload to log line, then a repeat of its event.
-# The output hides the bucket name, so it can be published.
+# The output hides the bucket and function names, so it can be published.
 # Usage: ./verify-deployment.sh catalog-ingest-dev [region]
 set -euo pipefail
 cd "$(dirname "$0")"
 
 stack=${1:?usage: $0 <stack name> [region]}
-export AWS_REGION=${2:-us-east-1} AWS_DEFAULT_REGION=${2:-us-east-1} AWS_PAGER=""
+export AWS_REGION=${2:-us-east-2} AWS_DEFAULT_REGION=${2:-us-east-2} AWS_PAGER=""
 wait_seconds=${WAIT_SECONDS:-120}
 name="verify-$(date -u +%Y%m%dT%H%M%SZ)-$$.jsonl"
 failures=0
@@ -49,12 +49,13 @@ check "quarantined lines" 5 "$(lines "quarantine/verify/$name.errors.jsonl")"
 
 find_log() { # find_log <text in the message> <other text in it>
   aws logs filter-log-events --log-group-name "$logs" --filter-pattern "\"$1\"" \
-    --query "events[?contains(message, '$2')] | [0].message" --output text
+    --query "events[?contains(message, '$2')] | [0].message" --output text | sed '/^None$/d; /^$/d' # one per page
 }
 field() { sed -nE "s/.*\"$1\":\"?([^\",}]*).*/\1/p"; } # one simple field of a JSON line
 line=$(poll find_log "$name" '"outcome":"PROCESSED"')
 check "log line says PROCESSED" "PROCESSED" "$(field outcome <<<"$line")"
-echo "      ${line//$bucket/<bucket>}" | sed 's/"_aws":.*"FunctionName"/"FunctionName"/'
+line=${line//$bucket/<bucket>}
+echo "      ${line//$function_name/<function>}" | sed 's/"_aws":.*"FunctionName"/"FunctionName"/'
 request=$(field requestId <<<"$line")
 report=$([[ -z "$request" ]] || poll find_log "$request" "Billed Duration")
 check "Lambda reported a duration" "yes" "$([[ "$report" == *"Billed Duration"* ]] && echo yes || echo no)"
