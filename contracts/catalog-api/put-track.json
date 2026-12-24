@@ -1,0 +1,32 @@
+{
+  "request": {
+    "method": "PUT",
+    "path": "/v1/tracks/t000001",
+    "body": {
+      "isrc": "USRC17607839",
+      "title": "Song",
+      "artistId": "a00001",
+      "durationMs": 210000,
+      "releaseDate": "2026-09-01",
+      "genres": [
+        "pop"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "trackId": "t000001",
+      "isrc": "USRC17607839",
+      "title": "Song",
+      "artistId": "a00001",
+      "albumId": null,
+      "durationMs": 210000,
+      "releaseDate": "2026-09-01",
+      "genres": [
+        "pop"
+      ],
+      "explicit": false
+    }
+  }
+}

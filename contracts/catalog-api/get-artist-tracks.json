@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/artists/a00001/tracks"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "artistId": "a00001",
+        "releaseDate": "2026-09-01",
+        "trackId": "t000001",
+        "title": "Song",
+        "isrc": "USRC17607839",
+        "durationMs": 210000
+      }
+    ]
+  }
+}

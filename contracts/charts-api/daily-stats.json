@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/tracks/t1/daily-stats?days=7"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "date": "2026-10-12",
+        "streams": 100,
+        "uniqueListeners": 80,
+        "totalMsPlayed": 9000000,
+        "skipRate": 0.2
+      }
+    ]
+  }
+}

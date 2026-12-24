@@ -1,0 +1,11 @@
+{
+  "versions": {
+    "base": { "ref": "$BASE_SHA", "has_workers": true },
+    "new": { "has_workers": true }
+  },
+  "repeats": 5,
+  "runs": [
+    { "records": 5000, "batch": 100, "workers": 1 },
+    { "records": 20000, "batch": 100, "workers": 8 }
+  ]
+}

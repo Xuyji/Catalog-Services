@@ -2,6 +2,7 @@ package com.musicdata.catalog.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.musicdata.catalog.TestCassandra;
 import com.musicdata.catalog.model.Artist;
 import com.musicdata.catalog.model.ArtistRowByTrack;
 import com.musicdata.catalog.model.Track;
@@ -23,20 +24,21 @@ import java.util.concurrent.Future;
 import java.util.function.IntFunction;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.cassandra.core.CassandraOperations;
 import org.springframework.data.cassandra.core.InsertOptions;
+import org.springframework.test.context.ContextConfiguration;
 
 /**
- * What the catalog guarantees, against a real Cassandra. <b>Empties the catalog tables.</b> CI runs it
- * with {@code CASSANDRA_TEST=true}; otherwise it is skipped.
+ * What the catalog guarantees, against a real Cassandra. Run it with {@code ./gradlew integrationTest}.
  */
 @SpringBootTest(properties = "spring.cassandra.request.timeout=20s")
-@EnabledIfEnvironmentVariable(named = "CASSANDRA_TEST", matches = "true")
+@ContextConfiguration(initializers = TestCassandra.class)
+@Tag("docker")
 class CatalogCassandraTest {
 
   private static final String ISRC = "USRC17607839";

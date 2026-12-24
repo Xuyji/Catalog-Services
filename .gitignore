@@ -14,3 +14,4 @@ packaged*.yaml
 
 # Import progress
 .catalog-loader/
+e2e/work/

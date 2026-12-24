@@ -1,0 +1,36 @@
+# Compares a pull request with its base branch, both on the same machine.
+# Separate from CI: it is slow, and only matters when code that affects speed changes.
+name: Performance
+on:
+  pull_request:
+    paths:
+      - "catalog-api/src/main/**"
+      - "catalog-api/build.gradle"
+      - "catalog-loader/src/main/**"
+      - "catalog-loader/build.gradle"
+      - "cassandra/*.cql"
+      - "benchmark/*.py"
+      - "benchmark/plans/regression.json"
+      - ".github/workflows/performance.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Not clearly slower than the base branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Measure both versions, five times in turn
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 benchmark/run.py benchmark/plans/regression.json out/regression
+      - run: python3 benchmark/compare.py out/regression base new
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: performance-results, path: out }

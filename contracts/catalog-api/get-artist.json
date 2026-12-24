@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/artists/a00001"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "artistId": "a00001",
+      "name": "Artist",
+      "country": null,
+      "genres": null
+    }
+  }
+}

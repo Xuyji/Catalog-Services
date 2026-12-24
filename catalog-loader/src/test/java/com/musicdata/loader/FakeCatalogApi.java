@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /** The batch endpoint over real HTTP. Like the real one, it keeps the newest delivery. */
 final class FakeCatalogApi implements AutoCloseable {
@@ -25,6 +27,10 @@ final class FakeCatalogApi implements AutoCloseable {
   Function<String, String> outcome = id -> "IMPORTED";
   /** HTTP status of the next request. */
   Function<Integer, Integer> httpStatus = request -> 200;
+  /** Changes the answer before it is sent. Null cuts the connection instead. */
+  UnaryOperator<String> reply = answer -> answer;
+  /** The last request body. */
+  volatile JsonNode lastRequest;
 
   private final HttpServer server;
   private final ExecutorService threads = Executors.newCachedThreadPool();
@@ -36,6 +42,7 @@ final class FakeCatalogApi implements AutoCloseable {
         exchange -> {
           JsonNode body =
               CuratedTrack.MAPPER.readTree(exchange.getRequestBody().readAllBytes());
+          lastRequest = body;
           JsonNode tracks = body.path("tracks");
           Instant deliveredAt = Instant.parse(body.path("deliveredAt").asText());
           batchSizes.add(tracks.size());
@@ -57,9 +64,12 @@ final class FakeCatalogApi implements AutoCloseable {
               results.addObject().put("trackId", id).put("status", result).put("detail", "why");
             }
           }
-          byte[] reply = CuratedTrack.MAPPER.writeValueAsBytes(answer);
-          exchange.sendResponseHeaders(status, reply.length);
-          exchange.getResponseBody().write(reply);
+          String text = reply.apply(CuratedTrack.MAPPER.writeValueAsString(answer));
+          if (text != null) {
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, bytes.length);
+            exchange.getResponseBody().write(bytes);
+          }
           exchange.close();
         });
     server.setExecutor(threads);

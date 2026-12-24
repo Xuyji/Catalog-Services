@@ -38,8 +38,8 @@ python3 benchmark/report.py out/quick                             # the tables o
 ./gradlew :catalog-api:databaseBenchmark --args="out/database.jsonl"
 ```
 
-The [Benchmark workflow](../.github/workflows/benchmark.yml) does the same on GitHub. It never runs with the normal checks: a shared machine is
-too uneven to fail a pull request over speed.
+The [Benchmark workflow](../.github/workflows/benchmark.yml) does the same on GitHub. It runs only when asked. Pull requests get
+a [smaller check](../TESTING.md#speed) that compares them with their base branch on the same machine.
 
 **The machine** ([all details](results/release/environment.json)): 4 virtual processors of an AMD EPYC 9V45, 16 GB of memory, Java 17.0.21, Cassandra
 4.1.12 with a 1 GB heap, and an API heap of 768 MB. [Run 51622742393](https://github.com/Xuyji/Catalog-Services/actions/runs/51622742393)

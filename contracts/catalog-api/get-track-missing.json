@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/tracks/nope"
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "type": "about:blank",
+      "title": "Not Found",
+      "status": 404,
+      "detail": "track nope not found",
+      "instance": "/v1/tracks/nope"
+    }
+  }
+}

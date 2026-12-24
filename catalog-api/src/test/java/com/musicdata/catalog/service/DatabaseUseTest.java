@@ -13,6 +13,7 @@ import com.datastax.oss.driver.api.core.cql.Statement;
 import com.datastax.oss.driver.api.core.metadata.Node;
 import com.datastax.oss.driver.api.core.session.Request;
 import com.datastax.oss.driver.api.core.tracker.RequestTracker;
+import com.musicdata.catalog.TestCassandra;
 import com.musicdata.catalog.model.Artist;
 import com.musicdata.catalog.model.ArtistRowByTrack;
 import com.musicdata.catalog.model.Track;
@@ -29,22 +30,24 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.cassandra.CqlSessionBuilderCustomizer;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.cassandra.core.CassandraOperations;
+import org.springframework.test.context.ContextConfiguration;
 
 /**
  * How the catalog uses Cassandra: how many requests, and of which kind. Times differ from machine to
  * machine, but these numbers do not, so a slower access pattern fails here. <b>Empties the catalog
- * tables.</b> CI runs it with {@code CASSANDRA_TEST=true}; otherwise it is skipped.
+ * tables.</b> Run it with {@code ./gradlew integrationTest}.
  */
 @SpringBootTest(properties = "spring.cassandra.request.timeout=20s")
-@EnabledIfEnvironmentVariable(named = "CASSANDRA_TEST", matches = "true")
+@ContextConfiguration(initializers = TestCassandra.class)
+@Tag("docker")
 class DatabaseUseTest {
 
   private static final Instant MONDAY = Instant.parse("2026-11-02T10:00:00Z");
