@@ -14,6 +14,7 @@ case "$1 $2" in
     if grep -q bad event.json; then echo Unhandled; else echo None; fi ;;
   "sqs delete-message") echo "$@" >> "$FAKE/deleted" ;;
 esac
+exit 0
 AWS
 chmod +x "$FAKE/aws"
 status=0; PATH="$FAKE:$PATH" "$here/../../../redrive-failed.sh" stack > "$FAKE/out" 2>&1 || status=$?
