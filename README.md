@@ -131,7 +131,7 @@ short test, not a production service. These numbers come from the function's Clo
 | Send the same event again, twice | Skipped both times and logged as `DUPLICATE` |
 | Upload a 22 MB file | Refused, with the reason in `quarantine/` |
 | An event for a file that does not exist | Failed 3 times in about 3 minutes, then reached the failure queue with the original event |
-| Alarms | The function-error alarm went off after that failure |
+| Alarms | Both went off after that failure. The queue alarm came within 5 minutes of the message arriving |
 | Request over plain HTTP, or without signing in | Refused (403) |
 
 | Duration of a processed file (900 bytes) | Runs | Range |
