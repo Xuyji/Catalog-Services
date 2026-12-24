@@ -4,13 +4,30 @@ Everything here runs from a clean clone, without an AWS account. S3 is always a 
 
 | Command | Needs | Runs |
 |---|---|---|
-| `./gradlew build` | JDK 17 | 131 unit and contract tests |
+| `./gradlew build` | JDK 17 | 132 unit and contract tests |
 | `./gradlew integrationTest` | JDK 17, Docker | 22 tests against a real Cassandra, which they start and remove themselves |
 | `e2e/run.sh` | Linux or WSL 2 with JDK 17, Docker, `curl`, `jq`, `unzip` | The whole pipeline, from a file in S3 to rows in Cassandra |
 
 `e2e/run.sh` removes its containers and files when everything passed. After a failure it leaves them for you to look at:
 `e2e/run.sh logs` shows the logs, `e2e/run.sh stop` cleans up. To repeat single steps, name them, for example
 `e2e/run.sh start deliver load`.
+
+## Results
+
+All tests pass. These are the results of [CI run 51515861595](https://github.com/Xuyji/Catalog-Services/actions/runs/51515861595) on 24 December 2026,
+from a clean clone on a GitHub machine:
+
+| Test | Result | Time |
+|---|---|---|
+| Unit and contract tests, with the build | 131 of 131 passed. One more was added since | 49 s |
+| Tests with a real Cassandra | 22 of 22 passed | 3 min 26 s |
+| The whole pipeline | 10 of 10 steps passed | 5 min |
+| An import of 5,000 tracks that is stopped, killed, and loses Cassandra and the API | Finished, with every track stored | 87 s |
+| Ten files, each given to two workers at the same moment | Always one correct result. In 6 of 10, S3Mock refused the second write. In the other 4, both wrote the same content | 3 s |
+| AWS template, scripts and alert rules | All passed | 25 s |
+
+**On real AWS,** only the ingestion function was tested, once, with version 1.0.0. The results are [in the README](README.md#aws-execution-evidence).
+[A larger test](catalog-ingest-lambda/AWS-TEST.md) is planned but has not been run.
 
 ## Which test covers what
 

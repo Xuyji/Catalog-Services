@@ -207,7 +207,7 @@ free allowances.
 
 | Command | Runs |
 |---|---|
-| `./gradlew build` | 131 unit and contract tests. Needs only JDK 17 |
+| `./gradlew build` | 132 unit and contract tests. Needs only JDK 17 |
 | `./gradlew integrationTest` | 22 tests against a real Cassandra. Needs Docker |
 | `e2e/run.sh` | The whole pipeline, from a file in S3Mock to rows in Cassandra, with failures caused on purpose |
 
