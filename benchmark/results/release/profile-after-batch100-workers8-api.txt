@@ -1,0 +1,52 @@
+{"id": "profile", "workers": 8, "version": "after", "records": 50000, "batch": 100, "exit_code": 0, "seconds": 26.163, "records_per_s": 1911.1, "api": {"requests": 500, "requests_per_s": 20.1, "tracks_per_s": 2010.3, "p50_ms": 285.024, "p95_ms": 922.396, "p99_ms": 2240.181, "not_200": 0}, "function_seconds": null, "imported": 50000, "failed_or_rejected": 0, "retried_tracks": 0, "retry_percent": 0.0, "recovery": null, "usage": {"api": {"cpu_cores": 1.09, "cpu_seconds": 27.8, "peak_memory_mb": 848}, "cassandra": {"cpu_cores": 2.29, "cpu_seconds": 58.5, "peak_memory_mb": 1537}, "loader": {"cpu_cores": 0.18, "cpu_seconds": 4.7, "peak_memory_mb": 380}, "machine": {"busy_percent": 92.7, "iowait_percent": 0.1, "steal_percent": 0.0}}, "cassandra": {"gc_ms": 624, "requests": {"Read": {"count": 200000, "mean_us": 96, "timeouts": 0, "p50_us": 35, "p95_us": 372, "p99_us": 1109}, "Write": {"count": 50000, "mean_us": 271, "timeouts": 0, "p50_us": 149, "p95_us": 924, "p99_us": 2299}, "CASWrite": {"count": 50000, "mean_us": 656, "timeouts": 0, "p50_us": 446, "p95_us": 1916, "p99_us": 3973}}, "table_writes": {"music_catalog.artist_rows_by_track": 50000, "music_catalog.artists": 50000, "music_catalog.tracks": 50000, "music_catalog.tracks_by_artist": 50000, "music_catalog.tracks_by_isrc": 50000, "system.batches": 100000, "system.paxos": 150000}, "writes_per_record": 10.0, "flushed_bytes": 27993253, "compacted_bytes": 9553483, "disk_bytes": 139583488, "disk_bytes_per_input_byte": 11.97}}
+Request threads: time waiting, by line of this project (ms): total 176851
+  34.3%       60616  service.CatalogService.claimIsrc:306
+  25.3%       44708  service.CatalogService.write:220
+  20.8%       36797  service.CatalogService.await:279
+  19.5%       34478  service.CatalogService.stored:330
+   0.1%         200  web.CorrelationFilter.doFilterInternal:38
+   0.0%          52  web.TrackImportController.importOne:120
+   0.0%           0  web.TrackImportController.report:112
+
+CPU samples, by thread: total 360
+  54.7%         197  http-nio-exec
+  21.1%          76  main
+  20.3%          73  s-io
+   1.4%           5  s-admin
+   0.8%           3  http-nio-Poller
+   0.8%           3  s-timer
+   0.8%           3  background-preinit
+
+CPU samples, by line of this project: total 360
+  31.4%         113  (not in this project's code)
+  18.1%          65  CatalogApplication.main:12
+  11.4%          41  web.CorrelationFilter.doFilterInternal:38
+   5.3%          19  web.TrackImportController.importOne:138
+   5.3%          19  web.TrackImportController.importOne:128
+   5.0%          18  web.TrackImportController.importOne:120
+   3.3%          12  service.CatalogService.stored:330
+   1.9%           7  service.CatalogService.write:200
+   1.4%           5  service.CatalogService.readResult:262
+   1.4%           5  service.CatalogService.write:220
+   1.4%           5  CassandraMetrics.record:33
+   1.1%           4  service.CatalogService.claimIsrc:306
+   1.1%           4  JsonLogEncoder.encode:44
+   1.1%           4  JsonLogEncoder.<clinit>:18
+   1.1%           4  web.TrackImportController.importTracks:92
+
+CPU samples, by method: total 360
+   5.3%          19  jdk.internal.loader.URLClassPath$JarLoader.checkJar
+   1.9%           7  java.lang.StringLatin1.hashCode
+   1.4%           5  io.netty.util.internal.ReferenceCountUpdater.isLiveNonVolatile
+   1.1%           4  io.netty.channel.nio.NioEventLoop.run
+   1.1%           4  com.datastax.oss.driver.internal.core.type.codec.registry.CachingCodecRegistry.codecFor
+   0.8%           3  org.hibernate.validator.internal.engine.path.PathImpl.setLeafNodeValueIfRequired
+   0.8%           3  com.fasterxml.jackson.databind.node.NodeCursor$ObjectCursor.nextToken
+   0.8%           3  ch.qos.logback.classic.spi.TurboFilterList.getTurboFilterChainDecision
+   0.8%           3  java.util.concurrent.ConcurrentHashMap.get
+   0.8%           3  java.util.Arrays.copyOf
+   0.8%           3  java.lang.StringLatin1.toLowerCase
+   0.8%           3  io.netty.util.HashedWheelTimer$Worker.transferTimeoutsToBuckets
+   0.8%           3  java.util.HashMap.getNode
+   0.6%           2  com.datastax.oss.driver.internal.core.channel.InFlightHandler.channelRead
+   0.6%           2  sun.nio.cs.UTF_8$Encoder.encodeBufferLoop

@@ -78,9 +78,9 @@ AWS = {"AWS_ACCESS_KEY_ID": "local", "AWS_SECRET_ACCESS_KEY": "local", "AWS_REGI
 AWS_ENV = {**os.environ, **AWS}
 
 
-def start_function(work):
+def start_function(work, function_zip):
     task = work / "task"
-    sh("unzip", "-q", str(HERE.parent / "catalog-ingest-lambda/build/distributions/catalog-ingest-lambda.zip"), "-d", str(task))
+    sh("unzip", "-q", function_zip, "-d", str(task))
     sh("docker", "run", "-d", "--name", "benchmark-s3", "--network", "host", "adobe/s3mock:4.12.4")
     sh("docker", "run", "-d", "--name", "benchmark-function", "--network", "host", "-v", f"{task}:/var/task:ro",
        *[x for k, v in AWS.items() for x in ("-e", f"{k}={v}")],
@@ -413,7 +413,8 @@ def build(name, version):
         time.sleep(60)
     else:
         raise SystemExit(f"could not build {name}")
-    version["api"] = str(source / "catalog-api/build/libs/catalog-api-1.0.0.jar")
+    version["api"] = str(next((source / "catalog-api/build/libs").glob("catalog-api-*[0-9].jar")))  # versions differ in number
+    version["function"] = str(source / "catalog-ingest-lambda/build/distributions/catalog-ingest-lambda.zip")
     version["loader"] = str(source / "catalog-loader/build/install/catalog-loader/bin/catalog-loader")
 
 
@@ -440,7 +441,7 @@ def main():
     for name, version in plan["versions"].items():
         build(name, version)
     if any(r.get("pipeline") for r in plan["runs"]):
-        start_function(work)
+        start_function(work, version["function"])  # of the last version, which is the newest
     start_cassandra()
     _pid[0] = cassandra_pid()
     (out / "environment.json").write_text(json.dumps(environment(plan), indent=1) + "\n")
