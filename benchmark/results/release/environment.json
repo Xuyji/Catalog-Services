@@ -1,0 +1,193 @@
+{
+ "date": "2026-12-24T16:17:41Z",
+ "cpu": "AMD EPYC 9V45 96-Core Processor",
+ "logical_cpus": 4,
+ "memory_gb": 16.4,
+ "os": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+ "disk": "/dev/root      ext4  145G",
+ "java": [
+  "openjdk version \"17.0.21.1\" 2026-11-17",
+  "OpenJDK Runtime Environment Temurin-17.0.21.1+2 (build 17.0.21.1+2)",
+  "OpenJDK 64-Bit Server VM Temurin-17.0.21.1+2 (build 17.0.21.1+2, mixed mode, sharing)"
+ ],
+ "docker": "Docker version 29.4.2, build 055a478",
+ "cassandra": "ReleaseVersion: 4.1.12",
+ "cassandra_image": "sha256:14f47a2ca3accdf9732342c5da22b53ca083830fcb56b6f5a5ceaec49453b789",
+ "cassandra_heap": "1G (new 256M)",
+ "api_heap": "768M",
+ "github_run": "51622742393",
+ "commit": "471244f66e61302bce4868caaa5320ac59e71f63",
+ "plan": {
+  "versions": {
+   "before": {
+    "ref": "0bc19d1c27ae90c3be8159df8d00735ddc252a90",
+    "api": "/tmp/benchmark-source-before/catalog-api/build/libs/catalog-api-1.0.0.jar",
+    "function": "/tmp/benchmark-source-before/catalog-ingest-lambda/build/distributions/catalog-ingest-lambda.zip",
+    "loader": "/tmp/benchmark-source-before/catalog-loader/build/install/catalog-loader/bin/catalog-loader"
+   },
+   "after": {
+    "ref": "39b99e7cab14b17b0a8e44c0fa7fb9d8e5f41a57",
+    "has_workers": true,
+    "api": "/tmp/benchmark-source-after/catalog-api/build/libs/catalog-api-1.1.0.jar",
+    "function": "/tmp/benchmark-source-after/catalog-ingest-lambda/build/distributions/catalog-ingest-lambda.zip",
+    "loader": "/tmp/benchmark-source-after/catalog-loader/build/install/catalog-loader/bin/catalog-loader"
+   }
+  },
+  "repeats": 3,
+  "single_request_repeats": 3,
+  "runs": [
+   {
+    "records": 1000,
+    "workers": 8
+   },
+   {
+    "records": 10000,
+    "workers": 8
+   },
+   {
+    "records": 10000,
+    "workers": 1,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 10000,
+    "workers": 2,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 10000,
+    "workers": 4,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 10000,
+    "workers": 16,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 10000,
+    "workers": 32,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 10000,
+    "workers": 8,
+    "batch": 10,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 10000,
+    "workers": 8,
+    "batch": 25,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 10000,
+    "workers": 8,
+    "batch": 500,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 100000,
+    "workers": 8,
+    "repeats": 1,
+    "versions": [
+     "before"
+    ]
+   },
+   {
+    "records": 100000,
+    "workers": 8,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 1000000,
+    "workers": 8,
+    "repeats": 1,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 1000,
+    "workers": 8,
+    "pipeline": true,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 10000,
+    "workers": 8,
+    "pipeline": true,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 100000,
+    "workers": 8,
+    "pipeline": true,
+    "repeats": 1,
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 20000,
+    "workers": 8,
+    "fault": "cassandra-pause",
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 20000,
+    "workers": 8,
+    "fault": "api-kill",
+    "versions": [
+     "after"
+    ]
+   },
+   {
+    "records": 20000,
+    "workers": 8,
+    "fault": "loader-kill",
+    "versions": [
+     "after"
+    ]
+   }
+  ],
+  "profiles": [
+   {
+    "version": "before",
+    "records": 20000,
+    "batch": 100
+   },
+   {
+    "version": "after",
+    "records": 50000,
+    "batch": 100,
+    "workers": 8
+   }
+  ]
+ }
+}

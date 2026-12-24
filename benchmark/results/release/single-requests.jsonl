@@ -1,0 +1,54 @@
+{"version": "before", "repeat": 1, "kind": "GET track", "clients": 1, "requests": 12053, "failed": 0, "requests_per_s": 1506.5, "p50_ms": 0.567, "p95_ms": 1.476, "p99_ms": 2.9}
+{"version": "before", "repeat": 1, "kind": "GET artist tracks", "clients": 1, "requests": 14019, "failed": 0, "requests_per_s": 1752.3, "p50_ms": 0.514, "p95_ms": 0.773, "p99_ms": 1.732}
+{"version": "before", "repeat": 1, "kind": "PUT track", "clients": 1, "requests": 4177, "failed": 0, "requests_per_s": 522.1, "p50_ms": 1.822, "p95_ms": 2.365, "p99_ms": 4.73}
+{"version": "before", "repeat": 1, "kind": "GET track", "clients": 8, "requests": 97350, "failed": 0, "requests_per_s": 12168.2, "p50_ms": 0.434, "p95_ms": 1.869, "p99_ms": 3.379}
+{"version": "before", "repeat": 1, "kind": "GET artist tracks", "clients": 8, "requests": 54877, "failed": 0, "requests_per_s": 6858.8, "p50_ms": 1.083, "p95_ms": 1.809, "p99_ms": 2.512}
+{"version": "before", "repeat": 1, "kind": "PUT track", "clients": 8, "requests": 19632, "failed": 0, "requests_per_s": 2453.4, "p50_ms": 2.982, "p95_ms": 5.106, "p99_ms": 8.086}
+{"version": "before", "repeat": 1, "kind": "GET track", "clients": 32, "requests": 134593, "failed": 0, "requests_per_s": 16819.0, "p50_ms": 1.621, "p95_ms": 3.966, "p99_ms": 5.956}
+{"version": "before", "repeat": 1, "kind": "GET artist tracks", "clients": 32, "requests": 55907, "failed": 0, "requests_per_s": 6983.9, "p50_ms": 4.315, "p95_ms": 7.303, "p99_ms": 9.974}
+{"version": "before", "repeat": 1, "kind": "PUT track", "clients": 32, "requests": 25641, "failed": 0, "requests_per_s": 3203.3, "p50_ms": 9.225, "p95_ms": 15.68, "p99_ms": 23.356}
+{"version": "after", "repeat": 1, "kind": "GET track", "clients": 1, "requests": 11653, "failed": 0, "requests_per_s": 1456.6, "p50_ms": 0.589, "p95_ms": 1.556, "p99_ms": 2.847}
+{"version": "after", "repeat": 1, "kind": "GET artist tracks", "clients": 1, "requests": 13378, "failed": 0, "requests_per_s": 1672.2, "p50_ms": 0.55, "p95_ms": 0.761, "p99_ms": 1.513}
+{"version": "after", "repeat": 1, "kind": "PUT track", "clients": 1, "requests": 4771, "failed": 0, "requests_per_s": 596.4, "p50_ms": 1.596, "p95_ms": 2.089, "p99_ms": 3.093}
+{"version": "after", "repeat": 1, "kind": "GET track", "clients": 8, "requests": 91255, "failed": 0, "requests_per_s": 11406.1, "p50_ms": 0.478, "p95_ms": 1.935, "p99_ms": 3.297}
+{"version": "after", "repeat": 1, "kind": "GET artist tracks", "clients": 8, "requests": 49331, "failed": 0, "requests_per_s": 6165.6, "p50_ms": 1.215, "p95_ms": 1.984, "p99_ms": 2.658}
+{"version": "after", "repeat": 1, "kind": "PUT track", "clients": 8, "requests": 20134, "failed": 0, "requests_per_s": 2515.6, "p50_ms": 2.941, "p95_ms": 4.668, "p99_ms": 6.947}
+{"version": "after", "repeat": 1, "kind": "GET track", "clients": 32, "requests": 114982, "failed": 0, "requests_per_s": 14370.2, "p50_ms": 1.836, "p95_ms": 4.97, "p99_ms": 7.128}
+{"version": "after", "repeat": 1, "kind": "GET artist tracks", "clients": 32, "requests": 54840, "failed": 0, "requests_per_s": 6852.7, "p50_ms": 4.374, "p95_ms": 7.654, "p99_ms": 10.055}
+{"version": "after", "repeat": 1, "kind": "PUT track", "clients": 32, "requests": 34736, "failed": 0, "requests_per_s": 4338.9, "p50_ms": 6.869, "p95_ms": 10.879, "p99_ms": 18.69}
+{"version": "after", "repeat": 2, "kind": "GET track", "clients": 1, "requests": 11851, "failed": 0, "requests_per_s": 1481.3, "p50_ms": 0.577, "p95_ms": 1.549, "p99_ms": 3.237}
+{"version": "after", "repeat": 2, "kind": "GET artist tracks", "clients": 1, "requests": 14156, "failed": 0, "requests_per_s": 1769.5, "p50_ms": 0.521, "p95_ms": 0.734, "p99_ms": 1.32}
+{"version": "after", "repeat": 2, "kind": "PUT track", "clients": 1, "requests": 5312, "failed": 0, "requests_per_s": 663.9, "p50_ms": 1.456, "p95_ms": 1.782, "p99_ms": 2.633}
+{"version": "after", "repeat": 2, "kind": "GET track", "clients": 8, "requests": 107200, "failed": 0, "requests_per_s": 13398.9, "p50_ms": 0.423, "p95_ms": 1.553, "p99_ms": 2.799}
+{"version": "after", "repeat": 2, "kind": "GET artist tracks", "clients": 8, "requests": 51900, "failed": 0, "requests_per_s": 6486.7, "p50_ms": 1.144, "p95_ms": 1.942, "p99_ms": 2.763}
+{"version": "after", "repeat": 2, "kind": "PUT track", "clients": 8, "requests": 19758, "failed": 0, "requests_per_s": 2468.2, "p50_ms": 2.949, "p95_ms": 5.02, "p99_ms": 7.701}
+{"version": "after", "repeat": 2, "kind": "GET track", "clients": 32, "requests": 121516, "failed": 0, "requests_per_s": 15186.7, "p50_ms": 1.708, "p95_ms": 4.763, "p99_ms": 7.061}
+{"version": "after", "repeat": 2, "kind": "GET artist tracks", "clients": 32, "requests": 53807, "failed": 0, "requests_per_s": 6723.3, "p50_ms": 4.465, "p95_ms": 7.789, "p99_ms": 10.501}
+{"version": "after", "repeat": 2, "kind": "PUT track", "clients": 32, "requests": 35080, "failed": 0, "requests_per_s": 4382.0, "p50_ms": 6.793, "p95_ms": 11.226, "p99_ms": 18.011}
+{"version": "before", "repeat": 2, "kind": "GET track", "clients": 1, "requests": 10813, "failed": 0, "requests_per_s": 1351.5, "p50_ms": 0.593, "p95_ms": 1.816, "p99_ms": 3.381}
+{"version": "before", "repeat": 2, "kind": "GET artist tracks", "clients": 1, "requests": 13375, "failed": 0, "requests_per_s": 1671.8, "p50_ms": 0.542, "p95_ms": 0.83, "p99_ms": 1.569}
+{"version": "before", "repeat": 2, "kind": "PUT track", "clients": 1, "requests": 3748, "failed": 0, "requests_per_s": 468.4, "p50_ms": 2.031, "p95_ms": 2.784, "p99_ms": 4.637}
+{"version": "before", "repeat": 2, "kind": "GET track", "clients": 8, "requests": 85728, "failed": 0, "requests_per_s": 10715.2, "p50_ms": 0.486, "p95_ms": 2.066, "p99_ms": 3.774}
+{"version": "before", "repeat": 2, "kind": "GET artist tracks", "clients": 8, "requests": 49972, "failed": 0, "requests_per_s": 6245.6, "p50_ms": 1.173, "p95_ms": 2.046, "p99_ms": 2.976}
+{"version": "before", "repeat": 2, "kind": "PUT track", "clients": 8, "requests": 16193, "failed": 0, "requests_per_s": 2023.3, "p50_ms": 3.666, "p95_ms": 5.949, "p99_ms": 10.541}
+{"version": "before", "repeat": 2, "kind": "GET track", "clients": 32, "requests": 123417, "failed": 0, "requests_per_s": 15423.7, "p50_ms": 1.761, "p95_ms": 4.396, "p99_ms": 6.49}
+{"version": "before", "repeat": 2, "kind": "GET artist tracks", "clients": 32, "requests": 55585, "failed": 0, "requests_per_s": 6944.6, "p50_ms": 4.365, "p95_ms": 7.36, "p99_ms": 9.574}
+{"version": "before", "repeat": 2, "kind": "PUT track", "clients": 32, "requests": 26858, "failed": 0, "requests_per_s": 3355.0, "p50_ms": 8.722, "p95_ms": 15.913, "p99_ms": 22.251}
+{"version": "before", "repeat": 3, "kind": "GET track", "clients": 1, "requests": 9662, "failed": 0, "requests_per_s": 1207.6, "p50_ms": 0.632, "p95_ms": 2.103, "p99_ms": 3.741}
+{"version": "before", "repeat": 3, "kind": "GET artist tracks", "clients": 1, "requests": 13460, "failed": 0, "requests_per_s": 1682.4, "p50_ms": 0.541, "p95_ms": 0.786, "p99_ms": 1.536}
+{"version": "before", "repeat": 3, "kind": "PUT track", "clients": 1, "requests": 3895, "failed": 0, "requests_per_s": 486.8, "p50_ms": 1.969, "p95_ms": 2.636, "p99_ms": 4.063}
+{"version": "before", "repeat": 3, "kind": "GET track", "clients": 8, "requests": 94343, "failed": 0, "requests_per_s": 11792.2, "p50_ms": 0.453, "p95_ms": 1.88, "p99_ms": 3.26}
+{"version": "before", "repeat": 3, "kind": "GET artist tracks", "clients": 8, "requests": 50549, "failed": 0, "requests_per_s": 6317.4, "p50_ms": 1.169, "p95_ms": 2.012, "p99_ms": 2.921}
+{"version": "before", "repeat": 3, "kind": "PUT track", "clients": 8, "requests": 16781, "failed": 0, "requests_per_s": 2096.8, "p50_ms": 3.512, "p95_ms": 5.909, "p99_ms": 10.315}
+{"version": "before", "repeat": 3, "kind": "GET track", "clients": 32, "requests": 125338, "failed": 0, "requests_per_s": 15664.1, "p50_ms": 1.715, "p95_ms": 4.347, "p99_ms": 6.289}
+{"version": "before", "repeat": 3, "kind": "GET artist tracks", "clients": 32, "requests": 54968, "failed": 0, "requests_per_s": 6868.2, "p50_ms": 4.407, "p95_ms": 7.5, "p99_ms": 9.783}
+{"version": "before", "repeat": 3, "kind": "PUT track", "clients": 32, "requests": 29277, "failed": 0, "requests_per_s": 3657.2, "p50_ms": 8.217, "p95_ms": 12.865, "p99_ms": 19.36}
+{"version": "after", "repeat": 3, "kind": "GET track", "clients": 1, "requests": 13256, "failed": 0, "requests_per_s": 1657.0, "p50_ms": 0.471, "p95_ms": 1.508, "p99_ms": 3.5}
+{"version": "after", "repeat": 3, "kind": "GET artist tracks", "clients": 1, "requests": 13579, "failed": 0, "requests_per_s": 1697.2, "p50_ms": 0.526, "p95_ms": 0.769, "p99_ms": 2.111}
+{"version": "after", "repeat": 3, "kind": "PUT track", "clients": 1, "requests": 5145, "failed": 0, "requests_per_s": 642.8, "p50_ms": 1.472, "p95_ms": 1.901, "p99_ms": 3.538}
+{"version": "after", "repeat": 3, "kind": "GET track", "clients": 8, "requests": 91626, "failed": 0, "requests_per_s": 11452.5, "p50_ms": 0.435, "p95_ms": 2.029, "p99_ms": 3.54}
+{"version": "after", "repeat": 3, "kind": "GET artist tracks", "clients": 8, "requests": 50360, "failed": 0, "requests_per_s": 6294.1, "p50_ms": 1.172, "p95_ms": 2.027, "p99_ms": 2.921}
+{"version": "after", "repeat": 3, "kind": "PUT track", "clients": 8, "requests": 20172, "failed": 0, "requests_per_s": 2520.8, "p50_ms": 2.898, "p95_ms": 4.99, "p99_ms": 8.038}
+{"version": "after", "repeat": 3, "kind": "GET track", "clients": 32, "requests": 125110, "failed": 0, "requests_per_s": 15636.1, "p50_ms": 1.626, "p95_ms": 4.798, "p99_ms": 7.435}
+{"version": "after", "repeat": 3, "kind": "GET artist tracks", "clients": 32, "requests": 52618, "failed": 0, "requests_per_s": 6574.8, "p50_ms": 4.562, "p95_ms": 8.064, "p99_ms": 10.802}
+{"version": "after", "repeat": 3, "kind": "PUT track", "clients": 32, "requests": 33176, "failed": 0, "requests_per_s": 4144.4, "p50_ms": 7.072, "p95_ms": 12.301, "p99_ms": 18.762}
