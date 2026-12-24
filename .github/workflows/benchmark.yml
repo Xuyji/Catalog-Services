@@ -53,3 +53,28 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: database-results, path: out }
+
+  # Keeps the raw measurements in the repository. Artifacts are deleted after 90 days.
+  store:
+    needs: [run, database]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: benchmark }
+      - uses: actions/download-artifact@v4
+        with: { path: new, merge-multiple: true }
+      - name: Commit the results
+        run: |
+          plan=$(basename "$(dirname "$(ls new/*/runs.jsonl)")")
+          rm -rf "benchmark/results/$plan"
+          mkdir -p benchmark/results
+          mv "new/$plan" benchmark/results/
+          mv new/database.jsonl "benchmark/results/$plan/"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add benchmark/results
+          git commit -m "Store the raw results of benchmark run $GITHUB_RUN_ID"
+          git push
