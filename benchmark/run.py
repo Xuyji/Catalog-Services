@@ -406,8 +406,13 @@ def build(name, version):
             ref = os.path.expandvars(version["ref"])
             sh("git", "fetch", "-q", "--depth", "1", "origin", ref)
             sh("git", "worktree", "add", "-f", "--detach", str(source), ref)
-    sh("./gradlew", "-q", ":catalog-api:bootJar", ":catalog-loader:installDist", ":catalog-ingest-lambda:build",
-       "-x", "test", cwd=source)
+    gradle = ["./gradlew", "-q", ":catalog-api:bootJar", ":catalog-loader:installDist", ":catalog-ingest-lambda:build", "-x", "test"]
+    for _ in range(3):  # Maven Central sometimes refuses a download because of too many requests
+        if subprocess.run(gradle, cwd=source).returncode == 0:
+            break
+        time.sleep(60)
+    else:
+        raise SystemExit(f"could not build {name}")
     version["api"] = str(source / "catalog-api/build/libs/catalog-api-1.0.0.jar")
     version["loader"] = str(source / "catalog-loader/build/install/catalog-loader/bin/catalog-loader")
 
