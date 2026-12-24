@@ -8,7 +8,10 @@ dependencies {
     implementation platform('io.dropwizard:dropwizard-dependencies:5.0.3')
     implementation 'io.dropwizard:dropwizard-core'
     implementation 'io.dropwizard:dropwizard-json-logging'
-    implementation 'com.datastax.oss:java-driver-core:4.17.0'
+    // Newer than what Dropwizard 5.0.3 and the driver bring, for security fixes
+    implementation platform('io.netty:netty-bom:4.1.142.Final')
+    implementation platform('com.fasterxml.jackson:jackson-bom:2.21.10')
+    implementation 'org.apache.cassandra:java-driver-core:4.19.4' // the successor of com.datastax.oss
     implementation 'com.github.ben-manes.caffeine:caffeine'
 
     testImplementation 'io.dropwizard:dropwizard-testing'
