@@ -1,2 +1,2 @@
-quick
+full
 # Change this file to start a run. The first line is the plan.
