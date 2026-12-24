@@ -37,10 +37,15 @@ script waiting), 5 KB of logs, no retries. 1,000 files use 0.75% of Lambda's mon
 
 | | List price | Free allowance | Stops when |
 |---|---|---|---|
-| 7 custom metrics | $2.10 if data arrives every hour, less otherwise | 10 metrics | No new data arrives |
-| 2 alarms | $0.20 | 10 alarms | The stack is deleted |
+| 10 custom metrics, 5 of them from the loader | $3.00 if data arrives every hour, less otherwise | 10 metrics | No new data arrives |
+| 7 alarms, reading 8 metrics | $0.80 | 10 alarm metrics | The stack is deleted |
+| 1 dashboard | $3.00 | 3 dashboards | The stack is deleted |
 | Stored files, and SAM's copy of the code (11 MB per upload) | $0.023 per GB | On AWS's newer free plan, expect it to use credit | Both buckets are emptied |
 | Stored logs | $0.03 per GB | 5 GB | They expire, or the stack is deleted |
+
+These allowances are for the whole account, so other metrics, alarms and dashboards in it count too. Opening the
+dashboard also scans the logs, which counts towards the 5 GB. The first version, with 7 metrics, 2 alarms and no
+dashboard, is the only one that has been deployed.
 
 The failure queue costs nothing while idle. AWS documents no SnapStart charge for Java. Encryption uses S3's own
 key, which is free.
@@ -74,6 +79,9 @@ sam deploy --config-env dev --parameter-overrides Environment=dev BucketName=<a 
 
 SAM lists the changes and waits for your yes before making any. It also creates one shared bucket for
 uploaded code, in a stack named `aws-sam-cli-managed-default`.
+
+To get an email when an alarm goes off, add `AlarmEmail=<your address>` to the parameters and confirm the link that AWS
+sends. What each alarm means is in [`monitoring/`](../monitoring/README.md#alarms).
 
 ## Check it
 
