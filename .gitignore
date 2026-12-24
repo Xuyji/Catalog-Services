@@ -4,3 +4,10 @@ build/
 *.iml
 .idea/
 .vscode/
+
+# Local settings, credentials and packaged templates
+.env*
+*.pem
+*.key
+.aws/
+packaged*.yaml

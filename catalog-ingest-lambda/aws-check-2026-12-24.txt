@@ -1,0 +1,16 @@
+$ ./verify-deployment.sh catalog-ingest-dev us-east-2
+PASS  stack is deployed
+PASS  public access is blocked
+PASS  bucket is encrypted
+PASS  logs expire
+      uploaded incoming/verify/verify-20261224T021956Z-1796.jsonl; waiting up to 60s
+PASS  curated tracks
+PASS  quarantined lines
+PASS  log line says PROCESSED
+      {"FunctionName":"<function>","requestId":"<request id>","level":"INFO","outcome":"PROCESSED","bucket":"<bucket>","key":"incoming/verify/verify-20261224T021956Z-1796.jsonl","bytes":900,"FilesProcessed":1,"DuplicateEvents":0,"FilesRejected":0,"FilesFailed":0,"ValidRecords":2,"RejectedRecords":5,"ProcessingTime":187}
+PASS  Lambda reported a duration
+      REPORT RequestId: <request id> Duration: 190.27 ms Billed Duration: 191 ms Memory Size: 1024 MB Max Memory Used: 161 MB
+PASS  repeated event is not processed
+PASS  log line says DUPLICATE
+PASS  failure queue is empty
+All checks passed.

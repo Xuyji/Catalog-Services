@@ -2,22 +2,88 @@ name: CI
 on:
   push: { branches: [main] }
   pull_request:
+
+permissions:
+  contents: read   # CI has no AWS access: everything below runs on the GitHub runner
+
 jobs:
-  build:
+  test:
+    name: Build and unit tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
+        with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build and test
-        run: ./gradlew build
-      - name: Build images
+      - run: ./gradlew build
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-reports
+          path: "*/build/reports/tests/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalog-ingest-lambda
+          path: catalog-ingest-lambda/build/distributions/catalog-ingest-lambda.zip
+
+  infrastructure:
+    name: SAM template and scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sam validate --lint --region us-east-2
+        working-directory: catalog-ingest-lambda
+      - run: shellcheck catalog-ingest-lambda/*.sh
+
+  lambda-container:
+    name: Packaged function in AWS's Lambda image
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL_S3: http://127.0.0.1:9090   # S3Mock, not AWS
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: catalog-ingest-lambda }
+      - name: Start S3Mock and the function
         run: |
-          docker build -t charts-api:${{ github.sha }} charts-api
-          docker build -t catalog-api:${{ github.sha }} catalog-api
+          unzip -q catalog-ingest-lambda.zip -d task
+          docker run -d --name s3 --network host adobe/s3mock:4.12.4
+          docker run -d --name fn --network host -v "$PWD/task:/var/task:ro" \
+            -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_REGION -e AWS_ENDPOINT_URL_S3 \
+            public.ecr.aws/lambda/java:17 com.musicdata.ingest.CatalogFeedHandler::handleRequest
+          for _ in $(seq 30); do aws s3 mb s3://demo && break; sleep 2; done
+      - name: Deliver a file, then repeat the same event
+        run: |
+          src=catalog-ingest-lambda/src/test/resources
+          aws s3 cp $src/label-delivery.jsonl s3://demo/incoming/labelA/tracks.jsonl
+          sed -e 's/%BUCKET%/demo/; s/%KEY%/incoming%2FlabelA%2Ftracks.jsonl/; s/%SEQUENCER%/0A/' \
+            $src/s3-object-created.json > event.json
+          invoke() { curl -fsS --retry 10 --retry-delay 2 --retry-all-errors -d @event.json \
+            http://127.0.0.1:8080/2015-03-31/functions/function/invocations; echo; }
+          invoke | tee first.json
+          invoke | tee second.json
+          grep -F '"files":1,"validRecords":2,"rejectedRecords":5' first.json
+          grep -F '"files":0,"validRecords":0,"rejectedRecords":0' second.json
+          test "$(aws s3 cp s3://demo/curated/catalog/labelA/tracks.jsonl - | grep -c .)" = 2
+          test "$(aws s3 cp s3://demo/quarantine/labelA/tracks.jsonl.errors.jsonl - | grep -c .)" = 5
+          docker logs fn 2>&1 | grep -F '"outcome":"DUPLICATE"'
+      - name: Container logs
+        if: always()
+        run: docker logs fn; docker logs --tail 50 s3
+
+  docker-stack:
+    name: Both APIs with Cassandra
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew assemble   # the test job runs the tests
       - name: Start the stack and call both APIs
         run: |
           docker compose up -d --build
@@ -30,7 +96,3 @@ jobs:
       - name: Service logs
         if: failure()
         run: docker compose logs --tail 100
-      - uses: actions/upload-artifact@v4
-        with:
-          name: catalog-ingest-lambda
-          path: catalog-ingest-lambda/build/distributions/catalog-ingest-lambda.zip
