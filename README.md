@@ -9,7 +9,7 @@ a reason. Two Java APIs serve track metadata and the music charts produced by th
 
 | Part | What it does | Status |
 |---|---|---|
-| `catalog-ingest-lambda` | Validates and cleans label files when they land in S3 | Deployed to a test stack on AWS and [checked there](#aws-execution-evidence) |
+| `catalog-ingest-lambda` | Validates and cleans label files when they land in S3 | Deployed to a test stack on AWS, [checked there](#aws-execution-evidence), then deleted |
 | `charts-api` | Serves trending and daily charts | Runs in Docker, checked in CI |
 | `catalog-api` | Serves and updates track metadata | Runs in Docker, checked in CI |
 
@@ -133,6 +133,7 @@ short test, not a production service. These numbers come from the function's Clo
 | An event for a file that does not exist | Failed 3 times in about 3 minutes, then reached the failure queue with the original event |
 | Alarms | Both went off after that failure. The queue alarm came within 5 minutes of the message arriving |
 | Request over plain HTTP, or without signing in | Refused (403) |
+| Cleanup | The stack and both buckets were deleted the same day with the steps in `DEPLOY.md`. A check found nothing left |
 
 | Duration of a processed file (900 bytes) | Runs | Range |
 |---|---|---|

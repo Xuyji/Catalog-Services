@@ -1,6 +1,6 @@
 # Deploy the ingestion function to AWS
 
-**Status:** the `dev` stack was deployed and checked on AWS on 24 December 2026.
+**Status:** the `dev` stack was deployed, checked and deleted on AWS on 24 December 2026.
 [The results are in the README](../README.md#aws-execution-evidence). `prod` has never been deployed.
 
 Commands run from the repository root unless they say otherwise, and use the `dev` environment. For `prod`,
