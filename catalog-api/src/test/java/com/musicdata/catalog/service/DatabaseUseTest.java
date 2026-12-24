@@ -18,6 +18,7 @@ import com.musicdata.catalog.model.TrackByIsrc;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -95,6 +96,7 @@ class DatabaseUseTest {
     catalog.getTrack("t1");
     catalog.getArtist("a1");
     catalog.tracksByArtist("a1", 10);
+    catalog.tracksByArtistAfter("a1", LocalDate.parse("2026-09-01"), "t0", 10);
 
     List<Statement<?>> statements = new ArrayList<>();
     for (Request request : REQUESTS) {
@@ -138,6 +140,45 @@ class DatabaseUseTest {
     Track stored = cassandra.selectOneById("t1", Track.class);
     assertEquals(null, stored.albumId());
     assertTrue(stored.genres() == null || stored.genres().isEmpty(), stored::toString);
+  }
+
+  @Test
+  void theLargestAllowedTrackFitsInABatch() {
+    // Cassandra refuses batches over 50 KB. The longest texts in a 3-byte script:
+    Set<String> genres = new HashSet<>();
+    for (int n = 0; n < 20; n++) {
+      genres.add("%02d".formatted(n) + "\u97f3".repeat(98));
+    }
+    LocalDate day = LocalDate.parse("2026-09-01");
+    String key = "\u97f3".repeat(255);
+    Track largest = new Track(key, "QZABC0000001", "\u97f3".repeat(500), key, key, 1000, day, genres, true);
+    deliver(largest, MONDAY);
+    assertEquals(largest, cassandra.selectOneById(key, Track.class));
+  }
+
+  @Test
+  void pagesListEveryTrackOnceInOrder() {
+    // Several tracks share a day, so pages end in the middle of a day, at its end and at the very end
+    for (int n = 0; n < 12; n++) {
+      Track t = track("t%02d".formatted(n), n, "Song");
+      deliver(
+          new Track(
+              t.trackId(), t.isrc(), t.title(), "a1", null, 1000,
+              t.releaseDate().plusDays(n / 5), Set.of(), false),
+          MONDAY);
+    }
+    List<TrackByArtist> all = catalog.tracksByArtist("a1", 500);
+    assertEquals(12, all.size());
+    for (int limit = 1; limit <= 13; limit++) {
+      List<TrackByArtist> walked = new ArrayList<>();
+      List<TrackByArtist> page = catalog.tracksByArtist("a1", limit);
+      while (!page.isEmpty()) {
+        walked.addAll(page);
+        TrackByArtist last = page.get(page.size() - 1);
+        page = catalog.tracksByArtistAfter("a1", last.releaseDate(), last.trackId(), limit);
+      }
+      assertEquals(all, walked, "pages of " + limit);
+    }
   }
 
   private void deliver(Track track, Instant deliveredAt) {

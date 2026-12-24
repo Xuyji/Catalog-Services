@@ -14,3 +14,10 @@ dependencies {
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
 }
+
+// Compares ways to use Cassandra. Needs one running; benchmark.yml starts it.
+tasks.register('databaseBenchmark', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.musicdata.catalog.service.DatabaseBenchmark'
+    workingDir = rootDir
+}
